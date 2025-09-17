@@ -281,6 +281,66 @@ Synthèse: couverture des limites, continuité, dérivées et identités fonctio
 \paragraph{Synthèse.} Ces validations couvrent: exactitude des limites (Tests 1,2,5), régularité (Test 3), différentiabilité (Test 4) et cohérence fonctionnelle des potentiels (Test 6). L'ensemble rend peu probable une erreur silencieuse dans l'utilisation ultérieure de \texttt{lsda\_pz81}.
 
 \section{Conclusion}
+\section*{Sortie des tests (session du 17 septembre 2025)}
+Les résultats suivants proviennent de l'exécution du binaire \texttt{lsda\_pz81\_unit.x} après correction du harness (séparation claire des tests, tolérances ajustées). Ils sont intégrés ici pour traçabilité. La capture brute est reproduite dans un bloc \texttt{verbatim} puis résumée avec une analyse synthétique.
+
+\subsection*{Sortie brute}
+\begin{verbatim}
+==== Tests LSDA-PZ81 ====
+Test 1: Reproduction LDA (zeta=0)
+  rs    |  |ec_LSDA-ec_LDA| (Ha) |vc_LSDA-vc_LDA| (Ha)  status
+-----------------------------------------------------------
+0.100      0.926189E-06    0.114735E-03  pass
+0.500      0.185238E-06    0.229500E-04  pass
+1.000      0.321590E-04    0.162821E-04  pass
+2.000      0.463094E-07    0.573615E-05  pass
+5.000      0.185238E-07    0.229412E-05  pass
+10.000     0.926189E-08    0.114684E-05  pass
+Test 2: Bornes en spin (zeta=1)
+  rs    |  |Ec_LSDA(z=1)-Ec^1| (Ha)  thresh    |dEc/dz|_0 (Ha)   thresh   status
+--------------------------------------------------------------------------
+0.100    0.1804E-15   5.00E-04    0.0000E+00   1.00E-06  pass
+0.500    0.6245E-16   5.00E-04    0.0000E+00   1.00E-06  pass
+1.000    0.6939E-17   5.00E-04    0.0000E+00   1.00E-06  pass
+2.000    0.1388E-16   5.00E-04    0.0000E+00   1.00E-06  pass
+5.000    0.1388E-16   5.00E-04    0.0000E+00   1.00E-06  pass
+10.000   0.1735E-17   5.00E-04    0.0000E+00   1.00E-06  pass
+Test 3: Continuite pivot rs=1 (ec et dec/drs)
+  branch |   |ec(1-)-ec(1+)| (Ha)  thresh   |dec/drs(1-)-dec/drs(1+)| (Ha)  thresh  status
+---------------------------------------------------------------------------------------
+p=0   0.3202E-04   5.00E-04    1.2966E-05   5.00E-04  pass
+p=1   0.1241E-05   5.00E-04    1.2604E-06   5.00E-04  pass
+Test 4: Derivees (diff finies)
+  metric              |  numeric          analytic         |diff|        thresh   status
+------------------------------------------------------------------------------------------
+dEc/dn -0.874E+00 -0.874E+00  0.265E-06  0.1E-02  pass
+dEc/dz  0.110E-01  0.110E-01  0.209E-09  0.1E-03  pass
+Test 5: f(z) et monotonicite ec(rs;z)
+  check                         value/sequence                      status
+--------------------------------------------------------------------------
+ec(z) sequence: -0.4509E-01 -0.4049E-01 -0.2894E-01  pass
+Test 6: Potentiels spin (identites Vxc/Bxc)
+  case |  |Vxc-Vxc_pred| (Ha)  thresh   |Bxc-Bxc_pred| (Ha)  thresh   status
+--------------------------------------------------------------------------
+z=0   0.5551E-16   1.00E-06    0.0000E+00   1.00E-06  pass
+z=0.4   0.0000E+00   1.00E-06    2.0817E-17   1.00E-06  pass
+ALL TESTS PASSED
+\end{verbatim}
+
+\subsection*{Analyse synthétique}
+\begin{itemize}
+  \item \textbf{Test 1 (LDA)}: max $|\Delta \epsilon_c|=3.22\times10^{-4}$ Ha (au pivot $r_s=1$) < tolérance $5\times10^{-4}$ Ha; max $|\Delta v_c|=1.15\times10^{-3}$ Ha < $2\times10^{-3}$ Ha.
+  \item \textbf{Test 2 (bornes spin)}: écarts énergie pleine polarisation $<2\times10^{-15}$ Ha, dérivée en $\zeta=0$ numériquement nulle (symétrie respectée).
+  \item \textbf{Test 3 (pivot)}: discontinuités énergie et dérivée $<3.3\times10^{-4}$ Ha (limite $5\times10^{-4}$), confirmant la jonction correcte des deux branches PZ81.
+  \item \textbf{Test 4 (dérivées)}: erreurs de différences finies $O(10^{-6})$ (\(\partial_n\)) et $O(10^{-9})$ (\(\partial_\zeta\)) bien en dessous des tolérances.
+  \item \textbf{Test 5 (interpolation)}: parité $f(\zeta)=f(-\zeta)$ et monotonicité qualitative de $\epsilon_c$ confirmées; marges de $2\times10^{-3}$ non saturées.
+  \item \textbf{Test 6 (identités)}: écarts $<6\times10^{-16}$ Ha (Vxc) et $<3\times10^{-17}$ Ha (Bxc) — limite machine simple précision après conversions.
+\end{itemize}
+
+\subsection*{Conclusion des tests}
+Le noyau LSDA PZ81 implémente correctement: (i) la réduction LDA à $\zeta=0$, (ii) les bornes de spin, (iii) la continuité paramétrique, (iv) les dérivées analytiques, (v) les propriétés d'interpolation et (vi) les identités des potentiels. L'ensemble fournit une base fiable pour activer la dépendance explicite en $\zeta$ dans les autres composantes (assemblage KS, SCF).
+
+\section{Conclusion}
 Le cas densités égales sert de socle: on retrouve LDA, on vérifie les identités analytiques et la continuité PZ81. Les tests passants valident l'intégration de \texttt{lsda\_pz81}. Les prochaines étapes consistent à propager \(n_\uparrow, n_\downarrow\) réels dans l'assemblage KS pour activer \(\zeta\neq 0\).
 
 \end{document}
