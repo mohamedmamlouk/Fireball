@@ -389,7 +389,7 @@ UMBRELLA = assemble_umbrella.o Dassemble_umbrella.o get_umbrella.o \
 	readumbrella.o assemble_steered.o Dassemble_steered.o \
         get_steered.o readsteered.o
 
-XC = ceperley_alder.o cepal.o
+XC = ceperley_alder.o cepal.o lsda_pz81.o
 
 CG = cgo.o bfgs.o l-bfgs-b.o FIRE.o
 
@@ -1656,6 +1656,8 @@ ceperley_alder.o : XC/ceperley_alder.f90 $(MODULES)
 	$(F90) $(FFLAGS) -c XC/ceperley_alder.f90
 cepal.o : XC/cepal.f90 $(MODULES)
 	$(F90) $(FFLAGS) -c XC/cepal.f90
+lsda_pz81.o : XC/lsda_pz81.f90 $(MODULES)
+	$(F90) $(FFLAGS) -c XC/lsda_pz81.f90
 
 # *****************************************************************************
 # cg objects

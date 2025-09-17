@@ -1,0 +1,124 @@
+% lsda_spin_theory.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{physics}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue}
+\title{Formulation LSDA spin: échange Dirac et corrélation PZ81}
+\author{Mohamed Mamlouk}
+\date{Septembre 2025}
+
+\newcommand{\rs}{r_s}
+\newcommand{\z}{\zeta}
+\newcommand{\nx}{n_\uparrow}
+\newcommand{\ny}{n_\downarrow}
+\newcommand{\n}{n}
+\newcommand{\Ec}{\epsilon_c}
+\newcommand{\Ex}{\epsilon_x}
+\newcommand{\Exc}{\epsilon_{xc}}
+\newcommand{\vx}{v_x}
+\newcommand{\vc}{v_c}
+
+\begin{document}
+\maketitle
+
+
+\section{Cadre}
+On considère un gaz d'électrons homogène de densité totale $\n=\nx+\ny$ (unités atomiques). La polarisation de spin est
+\begin{equation}
+  \z = \frac{\nx - \ny}{\n}, \qquad -1 \le \z \le 1, \qquad \nx = \frac{\n}{2}(1+\z),\; \ny = \frac{\n}{2}(1-\z).
+\end{equation}
+Le rayon de Wigner--Seitz est $ \rs = \bigl( 3/(4\pi \n) \bigr)^{1/3}$. Les grandeurs par particule sont notées $\Ex, \Ec, \Exc=\Ex+\Ec$.
+
+\section{Échange LSDA}
+L'énergie d'échange exacte pour une densité de spin locale s'écrit (Dirac 1930):
+\begin{equation}
+ \Ex(\nx,\ny) = - \frac{3}{4}\Bigl( \frac{3}{\pi} \Bigr)^{1/3} \frac{ \nx^{4/3} + \ny^{4/3}}{\n}.
+\end{equation}
+En ré-écrivant via $\z$ on obtient la loi de \emph{spin-scaling} (Oliver--Perdew):
+\begin{equation}
+ \Ex(\n,\z) = \Ex^{(0)}(\n) F_x(\z), \qquad F_x(\z) = \frac{ (1+\z)^{4/3} + (1-\z)^{4/3} }{2},
+\end{equation}
+où $\Ex^{(0)}(\n) = -\frac{3}{4}(3/\pi)^{1/3}\,(\n/2)^{1/3} 2$ est l'échange non polarisé ($\z=0$). 
+
+\subsection{Potentiels d'échange}
+On définit les potentiels spin $v_x^\sigma = \pdv{}{\nx} (\n \Ex)$ (en maintenant l'autre composante fixe). Puisque
+\begin{equation}
+ \n \Ex = - \frac{3}{4}\Bigl( \frac{3}{\pi} \Bigr)^{1/3} ( \nx^{4/3} + \ny^{4/3} ),
+\end{equation}
+on dérive directement
+\begin{equation}
+ v_x^{\uparrow} = -\Bigl( \frac{3}{\pi} \Bigr)^{1/3} \nx^{1/3}, \qquad v_x^{\downarrow} = -\Bigl( \frac{3}{\pi} \Bigr)^{1/3} \ny^{1/3}.
+\end{equation}
+Les combinaisons utiles
+\begin{equation}
+ V_x = \frac{v_x^{\uparrow}+v_x^{\downarrow}}{2}, \qquad B_x = \frac{v_x^{\uparrow}-v_x^{\downarrow}}{2},
+\end{equation}
+satisfont $B_x = 0$ pour $\z=0$ et $|B_x| = |v_x^{\uparrow}|/2$ en polarisation complète.
+
+\section{Corrélation PZ81}
+La paramétrisation Perdew--Zunger écrit séparément les branches $p=0$ (non polarisée) et $p=1$ (pleine polarisation) en deux domaines de $\rs$.
+\subsection{Branches de base}
+Pour $\rs < 1$:
+\begin{equation}
+ \Ec^{p} = A_p \ln \rs + B_p + C_p \rs \ln \rs + D_p \rs, \qquad \pdv{\Ec^{p}}{\rs} = \frac{A_p}{\rs} + C_p (\ln \rs + 1) + D_p.
+\end{equation}
+Pour $\rs \ge 1$:
+\begin{equation}
+ \Ec^{p} = - \frac{\gamma_p}{1 + b_{1p}\sqrt{\rs} + b_{2p} \rs}, \qquad \pdv{\Ec^{p}}{\rs} = \gamma_p \frac{ \frac{b_{1p}}{2\sqrt{\rs}} + b_{2p} }{(1 + b_{1p}\sqrt{\rs} + b_{2p}\rs)^2}.
+\end{equation}
+
+\subsection{Interpolation en $\z$}
+On combine les limites polarisée et non polarisée via
+\begin{equation}
+ f(\z) = \frac{ (1+\z)^{4/3} + (1-\z)^{4/3} - 2 }{ 2^{4/3} - 2 }, \qquad \Ec(\n,\z) = \Ec^{0}(\rs) + f(\z) [ \Ec^{1}(\rs) - \Ec^{0}(\rs) ].
+\end{equation}
+La dérivée en polarisation est
+\begin{equation}
+ \pdv{\Ec}{\z} = f'(\z) [\Ec^{1} - \Ec^{0}], \qquad f'(\z) = \frac{4}{3} \frac{ (1+\z)^{1/3} - (1-\z)^{1/3} }{ 2^{4/3} - 2 }.
+\end{equation}
+La dérivée par rapport à la densité s'obtient par chaîne via $\rs = (3/4\pi\n)^{1/3}$:
+\begin{equation}
+ \pdv{\Ec}{\n}\Big|_{\z} = - \frac{\rs}{3\n} \pdv{\Ec}{\rs}\Big|_{\z}.
+\end{equation}
+
+\section{Potentiels de corrélation et potentiels XC spin}
+Les potentiels de corrélation spin sont
+\begin{equation}
+ v_c^{\uparrow} = \Ec + \n \pdv{\Ec}{\n} + (1-\z) \pdv{\Ec}{\z}, \qquad v_c^{\downarrow} = \Ec + \n \pdv{\Ec}{\n} - (1+\z) \pdv{\Ec}{\z}.
+\end{equation}
+En ajoutant l'échange:
+\begin{equation}
+ v_{xc}^{\uparrow} = v_x^{\uparrow} + v_c^{\uparrow}, \qquad v_{xc}^{\downarrow} = v_x^{\downarrow} + v_c^{\downarrow}.
+\end{equation}
+On définit alors
+\begin{equation}
+ V_{xc} = \frac{ v_{xc}^{\uparrow} + v_{xc}^{\downarrow} }{2} = (\Ec + \n \pdv{\Ec}{\n}) - \z \pdv{\Ec}{\z} + V_x,
+\qquad B_{xc} = \frac{ v_{xc}^{\uparrow} - v_{xc}^{\downarrow} }{2} = \pdv{\Ec}{\z} + B_x.
+\end{equation}
+Cas limites : $\z=0 \Rightarrow B_{xc}=0$, $|\z|=1$ isole la branche pleinement polarisée.
+
+\section{Résumé physique}
+L'échange dépend de $\z$ uniquement via la fonction d'échelle $F_x(\z)$ fixée par la statistique de Fermi, alors que la corrélation introduit une interpolation supplémentaire reflétant la variation des paires opposées / parallèles. Les dérivées fournissent naturellement un potentiel effectif scalaire $V_{xc}$ et un champ effectif $B_{xc}$ couplant au spin.
+
+\appendix
+\section{Constantes PZ81}
+Table des paramètres numériques utilisés (arrondis usuels):
+\begin{center}
+\begin{tabular}{lccccccc}\hline
+Branche & $A_p$ & $B_p$ & $C_p$ & $D_p$ & $\gamma_p$ & $b_{1p}$ & $b_{2p}$ \\
+\hline
+$p=0$ & 0.0311 & -0.0480 & 0.0020 & -0.0116 & 0.1423 & 1.0529 & 0.3334 \\
+$p=1$ & 0.015545 & -0.0269 & 0.0007 & -0.0048 & 0.0843 & 1.3981 & 0.2611 \\
+\hline\end{tabular}
+\end{center}
+\section{Remarque PW92}
+La paramétrisation PW92 (Perdew--Wang 1992) fournit une forme alternative plus lisse aux grandes densités et souvent utilisée en GGA comme point de départ; elle se substitue aisément ici en remplaçant $(\Ec^{0},\Ec^{1})$ et leurs dérivées.
+
+\end{document}

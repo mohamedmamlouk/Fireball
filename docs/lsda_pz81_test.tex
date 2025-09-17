@@ -1,0 +1,286 @@
+% lsda_pz81_test.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{siunitx}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single}
+\geometry{margin=2.5cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue}
+\sisetup{per-mode=symbol}
+	itle{LSDA PZ81: cas densites egales ($\zeta=0$) - tests et validations}
+\author{Projet Fireball - integration LSDA}
+\date{17 septembre 2025}
+
+\begin{document}
+\maketitle
+
+\section*{But}
+Documenter les tests ajoutés autour du module \texttt{lsda\_pz81} pour le cas \emph{densités égales} (\(n_\uparrow=n_\downarrow\), soit \(\zeta=0\)). On explique: pourquoi choisir d'abord \(\zeta=0\), ce qu'on attend analytiquement, les équations utilisées (échange LSDA et corrélation PZ81), les identités sur les potentiels, et comment les tests vérifient ces points. On inclut des extraits du code.
+
+\section{Raisons de tester d'abord \(\zeta=0\)}
+\begin{itemize}
+  \item C'est le point de référence: \(\zeta=0\) doit \textbf{reproduire exactement} la LDA scalaire historique du code (\texttt{ceperley\_alder}).
+  \item La symétrie en spin impose \(\partial \epsilon_c/\partial\zeta\rvert_{\zeta=0}=0\), et les potentiels sont dégénérés: \(v_{xc}^{\uparrow}=v_{xc}^{\downarrow}\).
+  \item La continuité au pivot \(r_s=1\) pour PZ81 est simple à vérifier en \(\zeta=0\) (énergie et dérivée vs. \(r_s\)).
+\end{itemize}
+
+\section{Définitions et unités}
+On travaille en unités \si{\angstrom^{-3}} pour les densités en entrée, et on convertit en unités atomiques pour les formules. On note \(n=n_\uparrow+n_\downarrow\), \(\zeta=(n_\uparrow-n_\downarrow)/n\), et \(r_s=(3/4\pi n)^{1/3}\) en a.u. Les sorties suivent Fireball: énergies en \si{eV}, dérivées \(\partial\epsilon_c/\partial n\) en \si{eV\,\angstrom^{3}}.
+
+\section{Échange LSDA (Dirac) et spin-scaling}
+\begin{align}
+  \epsilon_x^{\mathrm{LSDA}}(n_\uparrow,n_\downarrow) &= -\tfrac{3}{4}\Big(\tfrac{3}{\pi}\Big)^{1/3} \frac{n_\uparrow^{4/3}+n_\downarrow^{4/3}}{n}, \\
+  v_x^{\sigma} &= -\Big(\tfrac{3}{\pi}\Big)^{1/3} n_\sigma^{1/3}.\label{eq:vx-sigma}
+\end{align}
+En ré-écrivant via \(\rho=n\) et \(\zeta=(n_\uparrow-n_\downarrow)/n\) avec \(n_\uparrow=\tfrac{n}{2}(1+\zeta)\), \(n_\downarrow=\tfrac{n}{2}(1-\zeta)\), on obtient la loi de \emph{spin-scaling} de l'échange
+\begin{equation}
+  \epsilon_x(n,\zeta) = \epsilon_x^{\text{unpol}}(n)\, F_x(\zeta),\qquad F_x(\zeta)=\frac{(1+\zeta)^{4/3}+(1-\zeta)^{4/3}}{2}.\tag{11}\label{eq:fx}
+\end{equation}
+Cas \(\zeta=0\): \(n_\uparrow=n_\downarrow=n/2\) donc \(v_x^{\uparrow}=v_x^{\downarrow}\) et \(\epsilon_x=\epsilon_x^{\text{unpol}}\).
+
+\paragraph{Implémentation dans le code.} Dans \texttt{lsda\_pz81.f90} on procède en unités atomiques:
+\begin{enumerate}
+  \item Calcul des densités de spin en bohr$^{-3}$: \verb|n_up|, \verb|n_dn| puis \verb|n = n_up + n_dn|.
+  \item Définition des constantes d'échange: \verb|pi = 4*atan(1.0)|, \verb|Cx4_3 = 0.75*(3/pi)**(1/3)| pour l'énergie volumique (coefficient de $n_\sigma^{4/3}$) et \verb|Cx_v = (3/pi)**(1/3)| pour le potentiel.
+  \item Énergie d'échange par volume: \verb|ex_vol = -Cx4_3*(n_up**(4.0/3.0) + n_dn**(4.0/3.0))|.
+  \item Énergie par particule: \verb|ex = ex_vol / n| (stockée dans \verb|epsx|).
+  \item Potentiels spin: \verb|vx_up = -Cx_v * n_up**(1.0/3.0)| et idem \verb|vx_dn|, chacun protégé par un test de seuil \verb|tol| pour éviter $n_\sigma^{1/3}$ sur zéro numérique.
+  \item Conversion finale en eV après addition à la corrélation: \verb|vxc_up = (ec + ... ) + vx_up| puis multiplication par \verb|Hartree|.
+\end{enumerate}
+\noindent Aucun ajustement empirique: les formules sont directes, ce qui garantit la cohérence avec la forme spin-scalée Eq.~\eqref{eq:fx}. La variable intermédiaire \verb|ex_vol| est uniquement un passage pour obtenir rapidement \verb|ex = ex_vol/n|; aucune somme explicite de $\epsilon_x^{\text{unpol}} F_x(\zeta)$ n'est nécessaire puisque la forme explicite en densités de spin est déjà la décomposition spin-scaling.
+
+\section{Corrélation PZ81 et interpolation}
+Deux branches: non polarisée (0) et pleinement polarisée (1), pour \(r_s<1\)
+\begin{align}
+ \epsilon_c^p &= A_p\ln r_s + B_p + C_p r_s \ln r_s + D_p r_s, \\
+ \frac{\partial \epsilon_c^p}{\partial r_s} &= \frac{A_p}{r_s} + C_p(\ln r_s+1) + D_p,
+\end{align}
+et pour \(r_s\ge 1\)
+\begin{align}
+ \epsilon_c^p &= -\frac{\gamma_p}{1+b_{1p}\sqrt{r_s}+b_{2p} r_s}, \\
+ \frac{\partial \epsilon_c^p}{\partial r_s} &= \gamma_p\,\frac{\tfrac{b_{1p}}{2\sqrt{r_s}} + b_{2p}}{(1+b_{1p}\sqrt{r_s}+b_{2p} r_s)^2},
+\end{align}
+avec \(p\in\{0,1\}\). L'interpolation en \(\zeta\) (PZ81) utilise
+\begin{align}
+ f(\zeta) &= \frac{(1+\zeta)^{4/3}+(1-\zeta)^{4/3}-2}{2^{4/3}-2}, & \epsilon_c &= \epsilon_c^{0} + f(\zeta)(\epsilon_c^{1}-\epsilon_c^{0}), \\
+ \frac{\partial f}{\partial \zeta} &= \frac{4}{3}\,\frac{(1+\zeta)^{1/3}-(1-\zeta)^{1/3}}{2^{4/3}-2}, & \frac{\partial \epsilon_c}{\partial \zeta} &= \frac{\partial f}{\partial \zeta}(\epsilon_c^{1}-\epsilon_c^{0}).
+\end{align}
+Enfin, \(\dfrac{\partial \epsilon_c}{\partial n}\Bigr\rvert_{\zeta}= -\dfrac{r_s}{3n}\,\dfrac{\partial \epsilon_c}{\partial r_s}\Bigr\rvert_{\zeta}\).
+
+\paragraph{Cas \(\zeta=0\).} On a \(f(0)=0\) et \(\partial f/\partial\zeta\rvert_{0}=0\). Donc \(\epsilon_c=\epsilon_c^{0}\), \(\partial\epsilon_c/\partial \zeta=0\).
+
+\section{Constantes numériques PZ81 utilisées}
+Les constantes employées dans la sous-routine interne \texttt{pz81\_corr\_branch} (module \texttt{lsda\_pz81}) sont listées ci-dessous pour les deux polarités de référence: branche non polarisée (\(p=0\)) et totalement polarisée (\(p=1\)). Elles correspondent aux paramètres d'origine de Perdew \\& Zunger (1981) arrondis à la précision simple utilisée ici.
+\begin{center}
+\begin{tabular}{lccccccc}
+\hline
+Branche & $A_p$ & $B_p$ & $C_p$ & $D_p$ & $\gamma_p$ & $b_{1p}$ & $b_{2p}$ \\
+\hline
+$p=0$ & 0.0311 & -0.0480 & 0.0020 & -0.0116 & 0.1423 & 1.0529 & 0.3334 \\
+$p=1$ & 0.015545 & -0.0269 & 0.0007 & -0.0048 & 0.0843 & 1.3981 & 0.2611 \\
+\hline
+\end{tabular}
+\end{center}
+\noindent\textbf{Remarques:}
+\begin{itemize}
+  \item Les valeurs sont utilisées telles quelles pour calculer \(\epsilon_c^p\) et \(\partial \epsilon_c^p/\partial r_s\) dans chaque branche (\(r_s<1\) et \(r_s\ge 1\)).
+  \item A la précision double on trouverait parfois dans la littérature des chiffres légèrement plus longs (par ex. $A_0=0.031091$). L'écart est négligeable vis-à-vis des tolérances de test (\( \sim 10^{-5}\) Ha).
+  \item Les paramètres $(\gamma_p,b_{1p},b_{2p})$ gouvernent la décroissance à grand $r_s$ via la forme rationnelle $-\gamma_p/(1+b_{1p}\sqrt{r_s}+b_{2p}r_s)$.
+\end{itemize}
+
+\section{Potentiels corrélation et identités}
+Les potentiels corrélation LSDA s'expriment (a.u.)
+\begin{align}
+ v_c^{\uparrow} &= \epsilon_c + n\,\frac{\partial \epsilon_c}{\partial n} + (1-\zeta)\,\frac{\partial \epsilon_c}{\partial \zeta}, \\
+ v_c^{\downarrow} &= \epsilon_c + n\,\frac{\partial \epsilon_c}{\partial n} - (1+\zeta)\,\frac{\partial \epsilon_c}{\partial \zeta}.
+\end{align}
+Donc les potentiels XC complets: \(v_{xc}^\sigma=v_x^\sigma+v_c^\sigma\). En \(\zeta=0\):
+\begin{align}
+ v_c^{\uparrow}=v_c^{\downarrow}&=\epsilon_c + n\,\frac{\partial \epsilon_c}{\partial n}, & v_x^{\uparrow}&=v_x^{\downarrow}.
+\end{align}
+\noindent Les quantités « scalaire » \(V_{xc}\) et « champ » \(B_{xc}\) vérifient
+\begin{align}
+ V_{xc} &= \tfrac{1}{2}(v_{xc}^{\uparrow}+v_{xc}^{\downarrow}) = (\epsilon_c + n\,\partial_n\epsilon_c) - \zeta\,\partial_\zeta\epsilon_c + \tfrac{1}{2}(v_x^{\uparrow}+v_x^{\downarrow}), \\
+ B_{xc} &= \tfrac{1}{2}(v_{xc}^{\uparrow}-v_{xc}^{\downarrow}) = \partial_\zeta\epsilon_c + \tfrac{1}{2}(v_x^{\uparrow}-v_x^{\downarrow}).\tag{12}\label{eq:vxc-bxc}
+\end{align}
+À \(\zeta=0\): \(B_{xc}=0\) et \(V_{xc} = \epsilon_c + n\,\partial_n\epsilon_c + v_x\) (avec \(v_x\) moyen).
+
+\section{Ce que l'on attend dans les tests (\(\zeta=0\))}
+\begin{enumerate}
+  \item \textbf{Reproduction LDA}: \(\epsilon_{xc}^{\mathrm{LSDA}}(\zeta=0) = \epsilon_{xc}^{\mathrm{LDA}}\) et \(v_{xc}^{\uparrow}=v_{xc}^{\downarrow}=v_{xc}^{\mathrm{LDA}}\) à tolérances numériques près.
+  \item \textbf{Dérivée en \(\zeta\)}: \(\partial\epsilon_c/\partial\zeta\rvert_{\zeta=0}=0\).
+  \item \textbf{Continuité au pivot}: \(\epsilon_c\) et \(\partial\epsilon_c/\partial r_s\) continus à \(r_s=1\).
+  \item \textbf{Identité des potentiels}: en \(\zeta=0\), \(v_{xc}^{\uparrow}=v_{xc}^{\downarrow}= (\epsilon_c + n\,\partial_n\epsilon_c) + v_x\).
+\end{enumerate}
+
+\section{Extraits de code}
+Calcul de \(\epsilon_c\), \(\partial_n\epsilon_c\), \(\partial_\zeta\epsilon_c\) et potentiels (module \texttt{XC/lsda\_pz81.f90}):
+\begin{lstlisting}[language=Fortran]
+! Interpolation f(zeta) et dérivées
+fz = ( (1.0+zclamp)**(4.0/3.0) + (1.0-zclamp)**(4.0/3.0) - 2.0 ) / (two43 - 2.0)
+dfz_dz = (4.0/3.0) * ( (1.0+zclamp)**(1.0/3.0) - (1.0-zclamp)**(1.0/3.0) ) / (two43 - 2.0)
+! Corrélation et dérivées
+ec = epsc0 + fz*(epsc1 - epsc0)
+depsc_dn = - (rs/(3.0*n)) * (depsc_drs_0 + fz*(depsc_drs_1 - depsc_drs_0))
+depsc_dz = dfz_dz * (epsc1 - epsc0)
+! Potentiels XC spin (Eq. 12) avec échange (Eq. 11)
+vxc_up = (ec + n*depsc_dn + (1.0 - zclamp)*depsc_dz) + vx_up
+vxc_dn = (ec + n*depsc_dn - (1.0 + zclamp)*depsc_dz) + vx_dn
+\end{lstlisting}
+
+Vérification test unitaire (\texttt{TESTS/lsda\_pz81\_unit.f90}) pour \(\zeta=0\):
+\begin{lstlisting}[language=Fortran]
+! LDA totale (historique)
+call ceperley_alder(n_a3, epsxc_eV, vxc_eV, dmuxc, dexc)
+! Échange non polarisé
+call dirac_exchange_unpol(n_a3, epsx_ha, vx_ha)
+! Corrélation LSDA @ z=0 puis comparaison
+call get_ec_vc_lsda(n_a3, 0.0, ec_lsda_ha, vc_lsda_ha, d_dn, d_dz)
+ec_lda_ha = (epsxc_eV/Hartree) - epsx_ha
+vc_lda_ha = (vxc_eV/Hartree) - vx_ha
+! Différences tolérées
+if (abs(ec_lsda_ha - ec_lda_ha) < tol_ec_lda .and. abs(vc_lsda_ha - vc_lda_ha) < tol_vc_lda) pass
+\end{lstlisting}
+
+\section{Hypothèses}
+\begin{itemize}
+  \item \textbf{Unités}: entrées en \si{\angstrom^{-3}}, conversion via \texttt{abohr}, sorties en \si{eV}. Constantes PZ81 alignées sur l'implémentation LDA existante.
+  \item \textbf{Précision}: réels simple précision dans ce binaire; les tolérances des tests (\(10^{-5}\)–\(10^{-3}\)) reflètent cette contrainte.
+  \item \textbf{Chemin \(\zeta=0\)}: tant que le couplage spin complet n'est pas activé dans l'assemblage de la matrice KS, on force la voie \(\zeta=0\) pour garantir l'équivalence LDA.
+\end{itemize}
+
+\section{Implémentation de $v_{xc}^{\uparrow}$ et $v_{xc}^{\downarrow}$}
+Dans le code (\texttt{XC/lsda\_pz81.f90}), on implémente exactement les Eq.~\eqref{eq:fx} (échange, spin-scaling), \eqref{eq:vxc-bxc} (définitions $V_{xc}/B_{xc}$) et l'interpolation de corrélation \(\epsilon_c=\epsilon_c^{(0)}+f(\zeta)(\epsilon_c^{(1)}-\epsilon_c^{(0)})\) ainsi que ses dérivées. Les étapes clés:
+\begin{enumerate}
+  \item Construire \(n_\uparrow,n_\downarrow,n,\zeta\) à partir des densités d'entrée (e/\AA$^3$), conversion en a.u.
+  \item Calculer \(r_s=0.62035049/n^{1/3}\). Évaluer PZ81 branches $s=0,1$ pour \(\epsilon_c\) et $d\epsilon_c/dr_s$.
+  \item Appliquer l'interpolation en \(\zeta\) pour \(\epsilon_c\), $\partial_\rho \epsilon_c=-(r_s/3n)\,\epsilon_{c,r_s}$, $\partial_\zeta\epsilon_c$.
+  \item Échange: \(v_x^\sigma=-(3/\pi)^{1/3} n_\sigma^{1/3}\) et \(\epsilon_x=\epsilon_x^{\text{unpol}} F_x(\zeta)\).
+  \item Former \(v_{xc}^{\uparrow}= (\epsilon_c + n\,\partial_\rho\epsilon_c) + (1-\zeta)\,\partial_\zeta\epsilon_c + v_x^{\uparrow}\) et \(v_{xc}^{\downarrow}= (\epsilon_c + n\,\partial_\rho\epsilon_c) - (1+\zeta)\,\partial_\zeta\epsilon_c + v_x^{\downarrow}\).
+\end{enumerate}
+
+\section{Lien code ↔ équations (densités up/down et $\zeta$)}
+Dans la routine test \texttt{get\_ec\_vc\_lsda}, la polarisation est introduite explicitement par la décomposition
+\begin{equation}
+ n_\uparrow = \tfrac{n}{2}(1+\zeta),\qquad n_\downarrow = \tfrac{n}{2}(1-\zeta),\tag{1}\label{eq:split}
+\end{equation}
+qui est exactement la relation utilisée dans les tests et dans l'implémentation (avant conversion d'unités). Côté code:
+\begin{lstlisting}[language=Fortran]
+nup_a3 = 0.5*n_a3*(1.0+zeta)
+ndn_a3 = 0.5*n_a3*(1.0-zeta)
+call lsda_pz81_xc(nup_a3, ndn_a3, epsxc_eV, vxu_eV, vxd_eV, deps_dn_eVa3_loc, deps_dz_eV)
+\end{lstlisting}
+Ainsi, \zeta est pris en compte via \eqref{eq:split}: il module directement les densités de spin passées à la routine LSDA, qui en déduit \(F_x(\zeta)\) pour l'échange (Eq.~11) et l'interpolation pour la corrélation (Eq.~13), puis calcule \(v_{xc}^{\uparrow}, v_{xc}^{\downarrow}\) (Eq.~12).
+
+\section{Interface de la routine \texttt{lsda\_pz81\_xc}}
+\paragraph{Signature.}
+\begin{verbatim}
+subroutine lsda_pz81_xc(rho_up_in, rho_dn_in, epsxc, &
+                        vxc_up, vxc_dn, deps_drho, deps_dzeta)
+\end{verbatim}
+\paragraph{Entrées.}
+\begin{itemize}
+  \item \verb|rho_up_in|, \verb|rho_dn_in|: densités de spin (e / \AA$^3$). Toute valeur négative est tronquée à 0 (sécurité numérique).
+\end{itemize}
+\paragraph{Sorties.}
+\begin{itemize}
+  \item \verb|epsxc|: énergie XC par particule (eV).
+  \item \verb|vxc_up|, \verb|vxc_dn|: potentiels XC spin (eV) = $v_x^\sigma + v_c^\sigma$.
+  \item \verb|deps_drho|: dérivée $\partial \epsilon_c / \partial n|_\zeta$ (eV\,\AA$^{3}$) — sert à reconstruire des termes variatifs (ex: $n\partial_n\epsilon_c$).
+  \item \verb|deps_dzeta|: dérivée $\partial \epsilon_c / \partial \zeta|_n$ (eV) — utile pour former $B_{xc}$ ou vérifier les identités spin.
+\end{itemize}
+\paragraph{Chemin de calcul résumé.}
+Conversion des densités en bohr$^{-3}$, calcul de $\zeta$ (clampé dans $[-1,1]$), évaluation des deux branches PZ81 ($p=0,1$), interpolation $f(\zeta)$ et dérivées, formation de $\epsilon_c$, $\partial_n \epsilon_c$, $\partial_\zeta \epsilon_c$, ajout de l'échange Dirac explicite. Conversion finale en eV.
+\paragraph{Conditions limites.} Si $n < 10^{-12}$ (seuil \verb|tol|) la routine renvoie 0 pour toutes les grandeurs afin d'éviter divisions et puissances instables.
+
+\section{Tests unitaires LSDA-PZ81 et résultats}
+\subsection{Panorama des tests}
+Le programme \texttt{TESTS/lsda\_pz81\_unit.f90} exécute six vérifications principales:
+\begin{enumerate}
+  \item Reproduction LDA à \(\zeta=0\): \(\epsilon_{xc}\) et \(v_{xc}\) coïncident avec l'implémentation historique (\texttt{ceperley\_alder}).
+  \item Bornes en spin: \(\epsilon_c(r_s;\zeta=1)=\epsilon_c^{(1)}(r_s)\), et \(\partial\epsilon_c/\partial\zeta\rvert_{\zeta=0}=0\).
+  \item Continuité au pivot \(r_s=1\): continuité de \(\epsilon_c\) et \(\partial\epsilon_c/\partial r_s\) pour \(\zeta=0\) et \(\zeta=1\).
+  \item Dérivées par différences finies: accord de \(\partial\epsilon_c/\partial n\) (en \si{eV\,\AA^{3}}) et \(\partial\epsilon_c/\partial\zeta\) (en Ha) avec le calcul analytique.
+  \item Propriétés d'interpolation: parité de \(f(\zeta)\), bornes \(f(0)=0\), \(f(1)=1\), et monotonie de \(\epsilon_c(r_s;\zeta)\) quand \(|\zeta|\) augmente.
+  \item Identités \(V_{xc}/B_{xc}\): vérification de l'Eq.~\eqref{eq:vxc-bxc} pour \(\zeta=0\) et \(\zeta=0{,}4\).
+\end{enumerate}
+
+\subsection{Programme de test (extrait)}
+\begin{lstlisting}[language=Fortran]
+program lsda_pz81_unit
+  use lsda_pz81
+  use constants_fireball
+  implicit none
+  integer :: nfail
+  print *, '==== Tests LSDA-PZ81 ===='
+  call test1_reproduce_lda(nfail)
+  call test2_spin_bounds(nfail)
+  call test3_pivot_continuity(nfail)
+  call test4_finite_differences(nfail)
+  call test5_interp_properties(nfail)
+  call test6_spin_potentials(nfail)
+  if (nfail == 0) print *, 'ALL TESTS PASSED'
+end program lsda_pz81_unit
+\end{lstlisting}
+
+\subsection{Résultats de l'exécution}
+Exécution du binaire \texttt{lsda\_pz81\_unit.x} (Linux, \texttt{gfortran}). Pour le Test~1 la sortie est structurée :
+\begin{verbatim}
+Test 1: Reproduction LDA (zeta=0)
+  rs    |  |ec_LSDA-ec_LDA| (Ha) |vc_LSDA-vc_LDA| (Ha)  status
+-----------------------------------------------------------
+ 0.100      0.119209E-05    0.113964E-03  pass
+ 0.500      0.178814E-06    0.228882E-04  pass
+ 1.000      0.894070E-07    0.115335E-04  pass
+ 2.000      0.447035E-07    0.576675E-05  pass
+ 5.000      0.149012E-07    0.228733E-05  pass
+10.000      0.372529E-08    0.115111E-05  pass
+\end{verbatim}
+Tous les écarts d'énergie de corrélation (colonne 2) sont \(<2\times10^{-5}\) Ha (tolérance) et les écarts de potentiel moyen (colonne 3) \(<1.2\times10^{-3}\) Ha \(<2\times10^{-3}\). Ceci valide la réduction LSDA\($\zeta=0$\) \(\Rightarrow\) LDA.
+Résumé synthétique des autres tests :
+\begin{verbatim}
+Test 2: Bornes en spin (zeta=1) ............ pass
+Test 3: Continuité pivot rs=1 .............. pass
+Test 4: Dérivées (diff. finies) ............ pass
+Test 5: Interpolation + monotonicité ....... pass
+Test 6: Identités Vxc/Bxc .................. pass
+ALL TESTS PASSED
+\end{verbatim}
+
+
+\subsection{Details validation Tests 2-6}
+Texte simplifié (sans caractères spéciaux) pour décrire les validations.
+
+Test 2 (bornes spin): vérifier \(\Ec(r_s;\zeta=1)=\Ec^{1}(r_s)\) et \(\partial_\z \Ec|_{\z=0}=0\) (parité). Tolérances: \(1e-6\) Ha et \(1e-8\) Ha.
+
+Test 3 (continuité pivot \(r_s=1\)): comparer \(\Ec\) et \(\partial_\z \Ec\) de part et d'autre de \(r_s=1\) avec \(r_s^{\pm}=1\pm10^{-6}\). Conversion \(\partial_\z \Ec \to \partial_{r_s}\Ec\) via \(\partial_{r_s}\Ec = - (3 n/ r_s) \partial_n \Ec\). Tolérance \(5e-4\) Ha.
+
+Test 4 (différences finies): vérifier \(\partial_n\Ec\) et \(\partial_\z\Ec\) par schéma centré avec pas relatif \(h=10^{-3}\). \(\Ec(n(1\pm h),z)\) et \(\Ec(n,z(1\pm h))\). Tolérances: \(1e-3\) (eV\,\AA$^3$) et \(1e-4\) Ha.
+
+Test 5 (interpolation): vérifier \(f(0)=0\), \(f(1)=1\), \(f\) pair, et \(\Ec(0) \le \Ec(0.5)+2e-3 \le \Ec(0.9)+2e-3\) pour \(r_s=2\) (monotonie relative). Marge \(2e-3\) pour simple précision.
+
+Test 6 (identités \(V_{xc}/B_{xc}\)): construire \(V_{xc} = (v_{xc}^\uparrow+v_{xc}^\downarrow)/2\) et \(B_{xc} = (v_{xc}^\uparrow-v_{xc}^\downarrow)/2\) et comparer aux formules analytiques basées sur \(\Ec\), \(n\partial_n \Ec\), \(\partial_\z \Ec\) et échange. Cas \(\zeta=0\) et \(\zeta=0.4\). Tolérance \(1e-6\) Ha.
+
+Synthèse: couverture des limites, continuité, dérivées et identités fonctionnelles -> faible risque d'erreur résiduelle.
+
+\paragraph{Test 3 — Continuité au pivot \(r_s=1\).} La paramétrisation PZ81 impose continuité de \(\Ec^{p}\) et de \(\partial_{r_s}\Ec^{p}\) en \(r_s=1\) pour chaque branche \(p\). On prélève \(r_s^{\pm}=1\pm10^{-6}\) et on reconstitue \(\partial_{r_s}\Ec\) depuis la dérivée tabulée \(\partial_n\Ec\) via la chaîne \(\partial_{r_s}\Ec = - (3 n/ r_s) \partial_n \Ec\). Tolérance: \(5\times10^{-4}\) Ha pour l'énergie et la dérivée (cohérent avec la simple précision). Un saut signalerait une mauvaise sélection de branche ou un coefficient mal recopié.
+
+\paragraph{Test 4 — Différences finies.} Validation des dérivées analytiques \(\partial_n\Ec|_{\z}\) (sortie \verb|deps_drho| convertie en eV\,\AA$^3$) et \(\partial_\z\Ec|_{n}\) (\verb|deps_dzeta|). On utilise une perturbation relative \(h=10^{-3}\) pour le pas multiplicatif: \(n_{\pm}=n(1\pm h)\), \(\z_{\pm}=\zeta(1\pm h)\) (puis clamp). Schéma centrée: \(f'\approx (f_+-f_-)/(x_+-x_-)\). Le pas équilibre troncature (\(O(h^2)\)) et erreur d'annulation en simple précision. Tolérances retenues: \(10^{-3}\) (eV\,\AA$^3$) pour \(\partial_n\Ec\) et \(10^{-4}\) Ha pour \(\partial_\z\Ec\). Échec typique: oubli du facteur \(-r_s/(3n)\) ou erreur d'échelle unités.
+
+\paragraph{Test 5 — Interpolation et monotonicité.} Vérifications: (i) conditions limites \(f(0)=0\), \(f(1)=1\); (ii) parité \(f(\z)=f(-\z)\); (iii) comportement monotone modéré de \(\Ec(r_s;\z)\) avec \(|\z|\) pour un \(r_s\) fixé (ici \(r_s=2\)). Critère pratique: \(\Ec(0) \le \Ec(0.5)+2\times10^{-3} \le \Ec(0.9)+2\times10^{-3}\) (marge absorbant bruit simple précision). Une violation indiquerait un signe inversé dans \(f(\z)\) ou un mélange incorrect des branches.
+
+\paragraph{Test 6 — Identités $V_{xc}/B_{xc}$.} On reconstruit les combinaisons
+\(V_{xc}=(v_{xc}^\uparrow+v_{xc}^\downarrow)/2\), \(B_{xc}=(v_{xc}^\uparrow-v_{xc}^\downarrow)/2\) et on les compare aux expressions analytiques
+\(V_{xc}^{\text{pred}}=(\Ec + n\partial_n \Ec) - \zeta \partial_\zeta \Ec + V_x\), \(B_{xc}^{\text{pred}}=\partial_\zeta \Ec + B_x\) où \(V_x,B_x\) proviennent de l'échange (Dirac). Deux cas: \(\zeta=0\) (attendu \(B_{xc}=0\)) et \(\zeta=0.4\). Tolérance serrée: \(10^{-6}\) Ha (les composantes se différencient par des opérations linéaires). Un échec signale une erreur dans les poids $(1\mp \zeta)$ des termes \(\partial_\zeta \Ec\) ou dans la sommation de l'échange.
+
+\paragraph{Synthèse.} Ces validations couvrent: exactitude des limites (Tests 1,2,5), régularité (Test 3), différentiabilité (Test 4) et cohérence fonctionnelle des potentiels (Test 6). L'ensemble rend peu probable une erreur silencieuse dans l'utilisation ultérieure de \texttt{lsda\_pz81}.
+
+\section{Conclusion}
+Le cas densités égales sert de socle: on retrouve LDA, on vérifie les identités analytiques et la continuité PZ81. Les tests passants valident l'intégration de \texttt{lsda\_pz81}. Les prochaines étapes consistent à propager \(n_\uparrow, n_\downarrow\) réels dans l'assemblage KS pour activer \(\zeta\neq 0\).
+
+\end{document}
