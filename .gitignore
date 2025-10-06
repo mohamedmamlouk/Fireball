@@ -10,3 +10,43 @@
 *.npy
 *.xsf
 *.png
+
+# Fireball executable & test symlinks
+fireball.x
+TESTS/**/fireball.x
+
+# Build artifacts (redundant safety)
+*.a
+*.la
+*.lo
+*.dylib
+*.dll
+*.exe
+*.out
+
+# Fortran module cache (already *.mod) & dependency
+*.MOD
+*.dep
+
+# Generated eigen/DOS/output files
+eigen.dat
+ek.dat
+ek_up.dat
+ek_dn.dat
+dens_TOT*.dat
+dens_*.dat
+scf_*_test.out
+run.out
+run_spin.out
+stdout.txt
+
+# Logs
+*.log
+
+# Docs
+doc/
+DOC/
+
+# Misc scratch
+*.tmp
+*.bak

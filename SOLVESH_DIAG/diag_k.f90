@@ -84,6 +84,7 @@
 ! ===========================================================================
         integer ikpoint
         integer imu
+        integer ispin_loop  ! loop variable for spin channels (+1 up, -1 down)
         real, dimension (3) :: k_temp
 
 ! Procedure
@@ -92,10 +93,14 @@
 ! Now we have the real space hamiltonian and overlap. Compute the k-space
 ! Hamiltonian and overlap and diagonalize. First put the k-points into the
 ! KPOINTS file.
-        if (iwrteigen .eq. 1) then
-          open (unit = 19, file = 'eigen.dat', status = 'unknown')
-          open (unit = 20, file = 'ek.dat', status = 'unknown')
-        endif
+                                if (iwrteigen .eq. 1) then
+                                        open (unit = 19, file = 'eigen.dat', status = 'unknown')
+                                        open (unit = 20, file = 'ek.dat', status = 'unknown')
+                                        if (ispin .eq. 2) then
+                                                 open (unit = 21, file = 'ek_up.dat', status = 'unknown')
+                                                 open (unit = 22, file = 'ek_dn.dat', status = 'unknown')
+                                        end if
+                                endif
 
 ! The eigenvectors of the overlap are always computed.
 ! Allocate the arrays for wavefunction coefficients
@@ -114,11 +119,30 @@
          allocate (bbnkre (norbitals, norbitals, nkpoints))
          if (icluster .ne. 1)                                              &
      &      allocate (bbnkim (norbitals, norbitals, nkpoints))
-         allocate (eigen_k (norbitals, nkpoints))
+                        allocate (eigen_k (norbitals, nkpoints))
+                        if (ispin .eq. 2) then
+                                ! Allocate spin-resolved storage if not yet allocated (mirrors diag_k_KS)
+                                if (.not. allocated(eigen_up_k)) allocate(eigen_up_k(norbitals, nkpoints))
+                                if (.not. allocated(eigen_dn_k)) allocate(eigen_dn_k(norbitals, nkpoints))
+                                if (.not. allocated(bbnkre_up)) allocate(bbnkre_up(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(bbnkim_up)) allocate(bbnkim_up(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(bbnkre_dn)) allocate(bbnkre_dn(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(bbnkim_dn)) allocate(bbnkim_dn(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(blowre_up)) allocate(blowre_up(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(blowim_up) .and. iqout .ne. 2 .and. icluster .ne. 1) allocate(blowim_up(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(blowre_dn)) allocate(blowre_dn(norbitals, norbitals, nkpoints))
+                                if (.not. allocated(blowim_dn) .and. iqout .ne. 2 .and. icluster .ne. 1) allocate(blowim_dn(norbitals, norbitals, nkpoints))
+                        end if
         endif
 
 ! reset Green func. for DOS
-        if (iwrtdos .eq. 1) green = (0.0d0, 0.0d0)
+                                if (iwrtdos .eq. 1) then
+                                        green = (0.0d0, 0.0d0)
+                                        if (ispin .eq. 2) then
+                                                green_up = (0.0d0, 0.0d0)
+                                                green_dn = (0.0d0, 0.0d0)
+                                        end if
+                                end if
 
 !$omp parallel do private (k_temp)
         do ikpoint = 1, nkpoints
@@ -127,21 +151,64 @@
 ! NOT pi/alat units.
          k_temp(:) = special_k(:,ikpoint)
 
-         call kspace (nprocs, my_proc, Kscf, iqout, icluster,  &
-     &                iwrteigen, ikpoint, k_temp,       &
-     &                nkpoints, iwrtdos, iwrthop, iwrtatom, itrans, igap)
+                        if (ispin .ne. 2) then
+                                if (wrtout) write(*,*) ' Call diagonalizer for Hamiltonian.'
+                                ! Original scalar/spinless path
+                                call kspace (nprocs, my_proc, Kscf, iqout, icluster,  &
+          &                iwrteigen, ikpoint, k_temp,       &
+          &                nkpoints, iwrtdos, iwrthop, iwrtatom, itrans, igap)
+                        else
+                                ! Collinear spin: perform two explicit diagonalizations (UP then DOWN)
+                                do ispin_loop = +1, -1, -2
+                                        if (wrtout) then
+                                                if (ispin_loop .eq. +1) then
+                                                        write(*,*) ' Call diagonalizer for Hamiltonian_up.'
+                                                else
+                                                        write(*,*) ' Call diagonalizer for Hamiltonian_dn.'
+                                                end if
+                                        end if
+                                        if (iwrtdos .ge. 1) then
+                                                if (ispin_loop .eq. +1) then
+                                                        dos_spin_channel = +1
+                                                else if (ispin_loop .eq. -1) then
+                                                        dos_spin_channel = -1
+                                                end if
+                                        end if
+                                        call kspace (nprocs, my_proc, Kscf, iqout, icluster,  &
+          &                iwrteigen, ikpoint, k_temp,       &
+          &                nkpoints, iwrtdos, iwrthop, iwrtatom, itrans, igap)
+                                        ! Store per-spin eigenvalues and wavefunction info
+                                        if (ispin_loop .eq. +1) then
+                                                eigen_up_k(:,ikpoint) = eigen_k(:,ikpoint)
+                                                bbnkre_up(:,:,ikpoint) = bbnkre(:,:,ikpoint)
+                                                if (icluster .ne. 1) bbnkim_up(:,:,ikpoint) = bbnkim(:,:,ikpoint)
+                                                if (iqout .ne. 2) then
+                                                        blowre_up(:,:,ikpoint) = blowre(:,:,ikpoint)
+                                                        if (icluster .ne. 1 .and. allocated(blowim)) blowim_up(:,:,ikpoint) = blowim(:,:,ikpoint)
+                                                end if
+                                        else if (ispin_loop .eq. -1) then
+                                                eigen_dn_k(:,ikpoint) = eigen_k(:,ikpoint)
+                                                bbnkre_dn(:,:,ikpoint) = bbnkre(:,:,ikpoint)
+                                                if (icluster .ne. 1) bbnkim_dn(:,:,ikpoint) = bbnkim(:,:,ikpoint)
+                                                if (iqout .ne. 2) then
+                                                        blowre_dn(:,:,ikpoint) = blowre(:,:,ikpoint)
+                                                        if (icluster .ne. 1 .and. allocated(blowim)) blowim_dn(:,:,ikpoint) = blowim(:,:,ikpoint)
+                                                end if
+                                        end if
+                                        ! Spin-resolved DOS accumulation inside this loop if requested
+                                        if (iwrtdos .ge. 1) call dos (weight_k(ikpoint), k_temp)
+                                end do
+                                if (iwrtdos .ge. 1) dos_spin_channel = 0
+                                cycle  ! Skip legacy single-pass + DOS code below
+                        end if
 
 ! CGP
-! if iwrtdos greatter than 1 then we calculate the DOS CGP
-         if (iwrtdos .ge. 1) then
-           ! GAP ENRIQUE-FF
-           if ( .not.((igap .eq. 1).and.(Kscf .eq. 1)) ) then
-           ! end GAP ENRIQUE-FF
-              call dos (weight_k(ikpoint), k_temp)
-           ! GAP ENRIQUE-FF
-           end if
-           ! end GAP ENRIQUE-FF
-         endif
+! If DOS requested, ensure hamk is built for the specific k before DOS and
+! accumulate into correct spin buffers in collinear mode without KS driver.
+                                 if (iwrtdos .ge. 1) then
+                                         ! Non-spin DOS accumulation (spin case handled in spin loop earlier)
+                                         call dos (weight_k(ikpoint), k_temp)
+                                 endif
          if (iwrtatom .ge. 1) then
           call hamilt_atom (weight_k(ikpoint), k_temp)
          endif
@@ -160,15 +227,27 @@
 !        if (iPRESSURE .eq. 1)                                            &
 !    &       write (18,100) special_k(:,ikpoint), weight_k(ikpoint)
 
-         if (iwrteigen .eq. 1) then
-           write (19,*) ' ------ the energy eigenvalues ----'
-           write (19,100) (eigen_k(imu,ikpoint), imu = 1, norbitals_new)
-            
-           write (20,101, advance="no") ikpoint
-           do imu = 1, norbitals_new
-            write (20,102, advance="no") eigen_k(imu,ikpoint)
-           enddo
-           write (20,*)
+                        if (iwrteigen .eq. 1) then
+                          write (19,*) ' ------ the energy eigenvalues ----'
+                          write (19,100) (eigen_k(imu,ikpoint), imu = 1, norbitals_new)
+                          write (20,101, advance="no") ikpoint
+                          do imu = 1, norbitals_new
+                                write (20,102, advance="no") eigen_k(imu,ikpoint)
+                          enddo
+                          write (20,*)
+                          if (ispin .eq. 2) then
+                                  ! Write per-spin eigenvalues collected earlier
+                                  write (21,101, advance="no") ikpoint
+                                  do imu = 1, norbitals_new
+                                          write (21,102, advance="no") eigen_up_k(imu,ikpoint)
+                                  end do
+                                  write (21,*)
+                                  write (22,101, advance="no") ikpoint
+                                  do imu = 1, norbitals_new
+                                          write (22,102, advance="no") eigen_dn_k(imu,ikpoint)
+                                  end do
+                                  write (22,*)
+                          end if
 
 
 !          write (20,101) ikpoint,(eigen_k(imu,ikpoint), imu=1,norbitals_new)
@@ -178,10 +257,14 @@
 
 ! Close output file
 !        close (unit = 18)
-        if (iwrteigen .eq. 1) then
-         close (unit = 19)
-         close (unit = 20)
-        endif
+                  if (iwrteigen .eq. 1) then
+                          close (unit = 19)
+                          close (unit = 20)
+                          if (ispin .eq. 2) then
+                                  close (unit = 21)
+                                  close (unit = 22)
+                          end if
+                  endif
 
 
 ! Format Statements

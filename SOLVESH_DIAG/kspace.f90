@@ -64,6 +64,8 @@
         use dimensions
         use interactions
         use neighbor_map
+        use options        ! for ispin
+        use module_dos     ! for dos_spin_channel
         implicit none
 
 ! Argument Declaration and Description
@@ -415,12 +417,7 @@
 
 ! DIAGONALIZE THE HAMILTONIAN.
 ! ****************************************************************************
-!        if (wrtout) then
-!          write (*,*) '  '
-!          write (*,*) ' Call diagonalizer for Hamiltonian. '
-!          write (*,*) '            The energy eigenvalues: '
-!          write (*,*) ' *********************************************** '
-!        end if
+                        if (wrtout) write (*,*) ' Call diagonalizer for Hamiltonian.'
 
 ! Eigenvectors are needed to calculate the charges and for forces!
         if (divide) then
