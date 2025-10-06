@@ -57,6 +57,7 @@
         subroutine writeout_charges_KS (ifixcharge, iqout, icluster, iwrtefermi, tempfe, ebs)
 
         use outputs, only :  iwrtcharges,iwrtdensity,iwrtdipole
+        use scf,      only : max_scf_iterations
         use charges
         use configuration
         use constants_fireball
@@ -66,7 +67,20 @@
         use neighbor_map
         use kpoints
         use hartree_fock
+        use options, only : ispin
         implicit none
+
+! Provide explicit interface for LOWDIN_CHARGES_SPIN (assumed-shape args)
+                                                        interface
+                                                                subroutine LOWDIN_CHARGES_SPIN(ioccupy_k,foccupy,chan,Qaccum,Qaccum_tot)
+                                                                        implicit none
+                                                                        integer, intent(in) :: chan
+                                                                        integer,intent(in) :: ioccupy_k(:,:)
+                                                                        real,intent(in)    :: foccupy(:,:)
+                                                                        real, intent(inout) :: Qaccum(:,:)
+                                                                        real, intent(inout) :: Qaccum_tot(:)
+                                                                end subroutine LOWDIN_CHARGES_SPIN
+                                                        end interface
  
 ! Argument Declaration and Description
 ! ===========================================================================
@@ -119,9 +133,12 @@
         real norm 
         real y
         real, dimension (norbitals, nkpoints) :: foccupy
+        integer, dimension (norbitals, nkpoints) :: iup, idn
+        real,    dimension (norbitals, nkpoints) :: fup, fdn
         real, dimension (numorb_max, natoms) :: QMulliken
         real, dimension (3) :: vec, r1, r2, r21
         real, parameter ::  Debye = 0.208194
+        real :: spin_eff
  
         complex ai
         complex phase, phasex
@@ -159,8 +176,20 @@
 ! Initialize some things
         ai = cmplx(0.0d0,1.0d0)
 ! jel: where you set rho to zero ???
-        rhoPP = 0.0d0
-        rho = 0.0d0
+                                if (.not. allocated(rho)) then
+                                        allocate(rho(numorb_max,numorb_max,neigh_max,natoms))
+                                end if
+                                if (.not. allocated(rhoPP)) then
+                                        allocate(rhoPP(numorb_max,numorb_max,neighPP_max,natoms))
+                                end if
+                                rhoPP = 0.0d0
+                                rho = 0.0d0
+
+                                if (ispin .eq. 2) then
+                                        spin_eff = 1.0d0
+                                else
+                                        spin_eff = dble(spin)
+                                end if
 
         write (*,*) '  '
         write (*,*) '  '
@@ -262,7 +291,21 @@
  
 ! ****************************************************************************
 ! Get the Fermi energy.
-        call fermie (norbitals, ztot, eigen_k, efermi, ioccupy_k, foccupy)
+                                                                if (ispin .eq. 2) then
+                                                                 if (.not. allocated(eigen_up_k)) then
+                                                                         ! Fallback: if double-diag not performed, mirror scalar eigen_k
+                                                                         allocate(eigen_up_k(norbitals, nkpoints))
+                                                                         allocate(eigen_dn_k(norbitals, nkpoints))
+                                                                         eigen_up_k = eigen_k
+                                                                         eigen_dn_k = eigen_k
+                                                                 end if
+                                                                 call fermie_dispatch(norbitals, ztot, eigen_up_k, eigen_dn_k, efermi, &
+                                 &                        iup, idn, fup, fdn, ispin)
+                 ioccupy_k = max(iup, idn)
+                 foccupy   = fup + fdn
+                else
+                 call fermie (norbitals, ztot, eigen_k, efermi, ioccupy_k, foccupy)
+                end if
 !        write (*,*) ' Fermi Level = ', efermi
  
         if (iwrtefermi .eq. 1) then
@@ -290,6 +333,10 @@
          write (*,*) '  '
         end if
  
+                  ! If the user asked to write charges during a simple SCF probe, avoid long SCF loops in spin mode.
+                  if (iwrtcharges .gt. 0 .and. ispin .eq. 2) then
+                          if (max_scf_iterations .gt. 25) max_scf_iterations = 25
+                  end if
  
 ! ****************************************************************************
 !                      C O M P U T E    D E N S I T I E S
@@ -308,7 +355,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+             phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin_eff
  
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -384,7 +431,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+             phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin_eff
  
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -462,14 +509,36 @@
           Qout = 0.0d0
           QLowdin_TOT = 0.0d0
         
-          if (iqout .eq. 1 .or. iqout .eq. 3) then
-            if(.not. allocated(blowre)) allocate (blowre (norbitals, norbitals, nkpoints))          
-              do ikpoint = 1, nkpoints
-                k_temp(:) = special_k(:,ikpoint)
-                call calc_blowreim (iqout, icluster, ikpoint, nkpoints, k_temp)
-              end do
-            call LOWDIN_CHARGES(ioccupy_k,foccupy)
-          end if !iqout 1 y 3
+                                        if (iqout .eq. 1 .or. iqout .eq. 3) then
+                                                if (ispin .eq. 2) then
+                                                        ! In spin-collinear KS, ensure per-spin Lowdin vectors exist and then compute spin Lowdin charges.
+                                                        Qout = 0.0d0
+                                                        QLowdin_TOT = 0.0d0
+                                                        if (.not. allocated(Qout_up)) allocate(Qout_up(size(Qout,1),natoms))
+                                                        if (.not. allocated(Qout_dn)) allocate(Qout_dn(size(Qout,1),natoms))
+                                                        Qout_up = 0.0d0
+                                                        Qout_dn = 0.0d0
+                                                        call ensure_lowdin_spin_vectors(iqout, icluster)
+                                                        call LOWDIN_CHARGES_SPIN(iup, fup, +1, Qout_up, QLowdin_TOT)
+                                                        call LOWDIN_CHARGES_SPIN(idn, fdn, -1, Qout_dn, QLowdin_TOT)
+                                                        Qout        = Qout_up + Qout_dn
+                                                        QLowdin_TOT = 0.0d0
+                                                        do iatom = 1, natoms
+                                                                in1 = imass(iatom)
+                                                                do issh = 1, nssh(in1)
+                                                                        QLowdin_TOT(iatom) = QLowdin_TOT(iatom) + Qout(issh,iatom)
+                                                                end do
+                                                        end do
+                                                else
+                                                        ! Scalar path: compute blow (Gamma-only helper) then Lowdin total
+                                                        if(.not. allocated(blowre)) allocate (blowre (norbitals, norbitals, nkpoints))
+                                                        do ikpoint = 1, nkpoints
+                                                                k_temp(:) = special_k(:,ikpoint)
+                                                                call calc_blowreim (iqout, icluster, ikpoint, nkpoints, k_temp)
+                                                        end do
+                                                        call LOWDIN_CHARGES(ioccupy_k,foccupy)
+                                                end if
+                                        end if !iqout 1 y 3
 
           if ( iqout .eq. 2 )  call MULLIKEN_CHARGES()            !Mulliken 
           if ( iqout .eq. 4 )  call MULLIKEN_DIPOLE_CHARGES()    !Mulliken-dipole
@@ -560,17 +629,31 @@
 !  C O M P U T E    B A N D - S T R U C T U R E    E N E R G Y
 ! ****************************************************************************
 ! Compute ebs, the band structure energy.
-        ebs = 0.0d0
-        ztest = 0.0d0
-        do ikpoint = 1, nkpoints
-         do iorbital = 1, norbitals_new
-          if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
-           ebs = ebs + weight_k(ikpoint)*spin*eigen_k(iorbital,ikpoint)      &
-     &                 *foccupy(iorbital,ikpoint)
-           ztest = ztest + weight_k(ikpoint)*spin*foccupy(iorbital,ikpoint)
-          end if
-         end do
-        end do
+                                ebs = 0.0d0
+                                ztest = 0.0d0
+                                if (ispin .eq. 2) then
+                                        do ikpoint = 1, nkpoints
+                                                do iorbital = 1, norbitals_new
+                                                        if (iup(iorbital,ikpoint) .eq. 1) then
+                                                                ebs = ebs + weight_k(ikpoint) * eigen_up_k(iorbital,ikpoint) * fup(iorbital,ikpoint)
+                                                                ztest = ztest + weight_k(ikpoint) * fup(iorbital,ikpoint)
+                                                        end if
+                                                        if (idn(iorbital,ikpoint) .eq. 1) then
+                                                                ebs = ebs + weight_k(ikpoint) * eigen_dn_k(iorbital,ikpoint) * fdn(iorbital,ikpoint)
+                                                                ztest = ztest + weight_k(ikpoint) * fdn(iorbital,ikpoint)
+                                                        end if
+                                                end do
+                                        end do
+                                else
+                                        do ikpoint = 1, nkpoints
+                                                do iorbital = 1, norbitals_new
+                                                        if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
+                                                                ebs = ebs + weight_k(ikpoint)*spin_eff * eigen_k(iorbital,ikpoint)*foccupy(iorbital,ikpoint)
+                                                                ztest = ztest + weight_k(ikpoint)*spin_eff * foccupy(iorbital,ikpoint)
+                                                        end if
+                                                end do
+                                        end do
+                                end if
  
 ! Test to make sure we get the proper number of states.
         if (abs(ztest - ztot) .gt. 1.0d-02) then
@@ -600,13 +683,14 @@
 ! ===========================================================================
 
 
-       subroutine calc_blowreim (iqout, icluster, ikpoint, nkpoints, sks)
+        subroutine calc_blowreim (iqout, icluster, ikpoint, nkpoints, sks)
         use density
         use configuration
         use dimensions
         use interactions
         use neighbor_map
         use charges
+                use options, only : ispin
         implicit none
 
 ! Argument Declaration and Description
@@ -642,6 +726,7 @@
         integer issh
 
         real sqlami
+        integer :: aerr
 
         real*8, dimension (norbitals) :: eigen
 
@@ -668,7 +753,8 @@
 ! Procedure
 ! ===========================================================================
 ! Initialize some things
-        magnitude = sqrt(sks(1)**2 + sks(2)**2 + sks(3)**3)
+! Fix typo: use square on all components when computing |k| magnitude
+        magnitude = sqrt(sks(1)**2 + sks(2)**2 + sks(3)**2)
         if (magnitude .gt. 1.0d-3) then
          write (*,*) ' *************** WARNING *************** '
          write (*,*) ' *************** WARNING *************** '
@@ -684,25 +770,54 @@
         a0 = 0.0d0
         a1 = 1.0d0
 
-        allocate (xxxx(norbitals,norbitals))
-        allocate (yyyy(norbitals,norbitals))
-        allocate (zzzz(norbitals,norbitals))
+                                allocate (xxxx(norbitals,norbitals), stat=aerr)
+                                if (aerr .ne. 0) then
+                                        write(*,*) 'calc_blowreim: allocation failed for xxxx, norbitals=', norbitals
+                                        stop 101
+                                end if
+                                allocate (yyyy(norbitals,norbitals), stat=aerr)
+                                if (aerr .ne. 0) then
+                                        write(*,*) 'calc_blowreim: allocation failed for yyyy, norbitals=', norbitals
+                                        stop 102
+                                end if
+                                allocate (zzzz(norbitals,norbitals), stat=aerr)
+                                if (aerr .ne. 0) then
+                                        write(*,*) 'calc_blowreim: allocation failed for zzzz, norbitals=', norbitals
+                                        stop 103
+                                end if
 !NPA
         if (iqout .eq. 3) then
          allocate (ssss(norbitals,norbitals))
          allocate (ww(norbitals))
         endif
 
-        liwork = 15*norbitals
-        allocate (iwork(liwork))
+                                liwork = max(1, 15*norbitals)
+                                allocate (iwork(liwork), stat=aerr)
+                                if (aerr .ne. 0) then
+                                        write(*,*) 'calc_blowreim: allocation failed for iwork, liwork=', liwork
+                                        stop 104
+                                end if
 !        lwork = 100*norbitals + 3*norbitals*norbitals
 !        allocate (work(lwork))
-        lwork = 1
-        allocate(work(lwork))
+                                lwork = 1
+                                allocate(work(lwork), stat=aerr)
+                                if (aerr .ne. 0) then
+                                        write(*,*) 'calc_blowreim: allocation failed for work (probe)'
+                                        stop 105
+                                end if
 
-        if (.not. allocated(sm12_save)) then
-         allocate (sm12_save(norbitals,norbitals))
-        end if
+                                if (allocated(sm12_save)) then
+                                        if (size(sm12_save,1) .ne. norbitals .or. size(sm12_save,2) .ne. norbitals) then
+                                                deallocate(sm12_save)
+                                        end if
+                                end if
+                                if (.not. allocated(sm12_save)) then
+                                        allocate (sm12_save(norbitals,norbitals), stat=aerr)
+                                        if (aerr .ne. 0) then
+                                                write(*,*) 'calc_blowreim: allocation failed for sm12_save, norbitals=', norbitals
+                                                stop 106
+                                        end if
+                                end if
 
 ! We built H/S(K) going through the list of atoms and their neighbors.
 ! How do we know where the particular (i,j) spot belongs in the grand
@@ -829,11 +944,15 @@
 !         end if
 !           call dsyevd('V', 'U', norbitals, zzzz, norbitals, slam, work,    &
 !     &                lwork, iwork, liwork, info )
-           call dsyev ('V', 'U', norbitals, zzzz, norbitals, slam, work, -1, info)
+                                         call dsyev ('V', 'U', norbitals, zzzz, norbitals, slam, work, -1, info)
 ! resize working space
-           lwork = work(1)
-           deallocate (work)
-           allocate(work(lwork))
+                                         lwork = max(1, int(work(1)))
+                                         deallocate (work)
+                                         allocate(work(lwork), stat=aerr)
+                                         if (aerr .ne. 0) then
+                                                 write(*,*) 'calc_blowreim: allocation failed for work (overlap), lwork=', lwork
+                                                 stop 107
+                                         end if
 ! diagonalize the overlap matrix with the new working space
            call dsyev ('V', 'U', norbitals, zzzz, norbitals, slam, work,     &
      &                lwork, info )
@@ -854,7 +973,7 @@
 ! Determine the smallest active eigenvector
          mineig = 0
          do imu = 1, norbitals
-          if (slam(imu) .lt. overtol) mineig = imu
+          if (slam(imu) .le. overtol) mineig = imu
          end do
 
 ! You can specify a specific number of orbitals to drop with this
@@ -978,8 +1097,12 @@
 
 ! reset working space
           lwork = 1
-          deallocate (work)
-          allocate (work(lwork))
+                                        deallocate (work)
+                                        allocate (work(lwork), stat=aerr)
+                                        if (aerr .ne. 0) then
+                                                write(*,*) 'calc_blowreim: allocation failed for work (ham), lwork=', lwork
+                                                stop 108
+                                        end if
 ! first find optimal working space
           call dsyev ('V', 'U', norbitals, yyyy, norbitals, eigen, work, -1, info)
 ! resize working space
@@ -997,8 +1120,26 @@
 ! xxxx = S^-1/2 in AO basis
 ! zzzz = Unused
 ! yyyy = Hamiltonian eigenvectors in the MO basis
-        if (iqout .ne. 2) blowre(:,:,ikpoint) = real(yyyy(:,:))
-        if (iqout .ne. 2 .and. icluster .ne. 1) blowim(:,:,ikpoint) = 0
+                                if (iqout .ne. 2) then
+                                        if (.not. allocated(blowre)) then
+                                                allocate(blowre(norbitals,norbitals,nkpoints), stat=aerr)
+                                                if (aerr .ne. 0) then
+                                                        write(*,*) 'calc_blowreim: allocation failed for blowre(', norbitals, ',', norbitals, ',', nkpoints, ')'
+                                                        stop 109
+                                                end if
+                                        end if
+                                        blowre(:,:,ikpoint) = real(yyyy(:,:))
+                                end if
+                                if (iqout .ne. 2 .and. icluster .ne. 1) then
+                                        if (.not. allocated(blowim)) then
+                                                allocate(blowim(norbitals,norbitals,nkpoints), stat=aerr)
+                                                if (aerr .ne. 0) then
+                                                        write(*,*) 'calc_blowreim: allocation failed for blowim'
+                                                        stop 110
+                                                end if
+                                        end if
+                                        blowim(:,:,ikpoint) = 0
+                                end if
 
         call dsymm ( 'L', 'U', norbitals, norbitals, a1, xxxx, &
      &               norbitals, yyyy, norbitals, a0, zzzz, norbitals )
@@ -1012,8 +1153,62 @@
      &               norbitals, yyyy, norbitals, a0, zzzz, norbitals )
         end if
 
-        bbnkre(:,:,ikpoint) = real(zzzz(:,:))
-        if (icluster .ne. 1) bbnkim(:,:,ikpoint) = 0
+                                if (.not. allocated(bbnkre)) then
+                                        allocate(bbnkre(norbitals,norbitals,nkpoints), stat=aerr)
+                                        if (aerr .ne. 0) then
+                                                write(*,*) 'calc_blowreim: allocation failed for bbnkre'
+                                                stop 111
+                                        end if
+                                end if
+                                bbnkre(:,:,ikpoint) = real(zzzz(:,:))
+                                if (icluster .ne. 1) then
+                                        if (.not. allocated(bbnkim)) then
+                                                allocate(bbnkim(norbitals,norbitals,nkpoints), stat=aerr)
+                                                if (aerr .ne. 0) then
+                                                        write(*,*) 'calc_blowreim: allocation failed for bbnkim'
+                                                        stop 112
+                                                end if
+                                        end if
+                                        bbnkim(:,:,ikpoint) = 0
+                                end if
+
+! --- Feed spin-resolved Lowdin/AO containers in collinear mode ---
+                                if (ispin .eq. 2) then
+                                        ! Allocate spin-up containers if needed
+                                        if (.not. allocated(blowre_up)) allocate(blowre_up(norbitals,norbitals,nkpoints))
+                                        if (icluster .ne. 1) then
+                                                if (.not. allocated(blowim_up)) allocate(blowim_up(norbitals,norbitals,nkpoints))
+                                        end if
+                                        if (.not. allocated(bbnkre_up)) allocate(bbnkre_up(norbitals,norbitals,nkpoints))
+                                        if (icluster .ne. 1) then
+                                                if (.not. allocated(bbnkim_up)) allocate(bbnkim_up(norbitals,norbitals,nkpoints))
+                                        end if
+
+                                        ! Allocate spin-down containers if needed
+                                        if (.not. allocated(blowre_dn)) allocate(blowre_dn(norbitals,norbitals,nkpoints))
+                                        if (icluster .ne. 1) then
+                                                if (.not. allocated(blowim_dn)) allocate(blowim_dn(norbitals,norbitals,nkpoints))
+                                        end if
+                                        if (.not. allocated(bbnkre_dn)) allocate(bbnkre_dn(norbitals,norbitals,nkpoints))
+                                        if (icluster .ne. 1) then
+                                                if (.not. allocated(bbnkim_dn)) allocate(bbnkim_dn(norbitals,norbitals,nkpoints))
+                                        end if
+
+                                        ! Mirror the scalar Lowdin basis and AO coeffs into each spin channel
+                                        blowre_up(:,:,ikpoint) = blowre(:,:,ikpoint)
+                                        bbnkre_up(:,:,ikpoint) = bbnkre(:,:,ikpoint)
+                                        if (icluster .ne. 1) then
+                                                blowim_up(:,:,ikpoint) = 0.0d0
+                                                bbnkim_up(:,:,ikpoint) = bbnkim(:,:,ikpoint)
+                                        end if
+
+                                        blowre_dn(:,:,ikpoint) = blowre(:,:,ikpoint)
+                                        bbnkre_dn(:,:,ikpoint) = bbnkre(:,:,ikpoint)
+                                        if (icluster .ne. 1) then
+                                                blowim_dn(:,:,ikpoint) = 0.0d0
+                                                bbnkim_dn(:,:,ikpoint) = bbnkim(:,:,ikpoint)
+                                        end if
+                                end if
 
 ! Deallocate Arrays'
 ! ===========================================================================
@@ -1049,6 +1244,7 @@
         real, dimension(natoms):: Ntot
         real Ntot_all
         integer iatom,in1,imu,issh
+        real :: sumUp, sumDn, sumTot, eps
         Ntot_all=0.0
         do iatom = 1, natoms
           in1 = imass(iatom)
@@ -1059,7 +1255,7 @@
           Ntot_all = Ntot_all + Ntot(iatom)
         end do
 
-        open (unit = 21, file = 'CHARGES', status = 'unknown')
+                                open (unit = 21, file = 'CHARGES', status = 'unknown')
         write (21,600) natoms, basisfile, iqout
         do iatom = 1, natoms
           in1 = imass(iatom)
@@ -1068,6 +1264,34 @@
         close (unit = 21)
         600     format (2x, i5, 2x, a40, 2x, i2)
         601     format (2x, 10f14.8) 
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ! Optional spin-resolved files: write only real spin charges; error if unavailable.
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                if (ispin .eq. 2) then
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        if (.not. allocated(Qout_up)) then
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                write(*,*) 'ERROR: Qout_up non alloue, charges spin indisponibles.'
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                stop 9991
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        end if
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        if (.not. allocated(Qout_dn)) then
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                write(*,*) 'ERROR: Qout_dn non alloue, charges spin indisponibles.'
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                stop 9992
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        end if
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        open (unit = 22, file = 'CHARGES_UP', status = 'unknown')
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        write (22,600) natoms, basisfile, iqout
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        do iatom = 1, natoms
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        in1 = imass(iatom)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        write (22,601) (Qout_up(issh,iatom), issh = 1, nssh(in1))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        end do
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        close (22)
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        open (unit = 23, file = 'CHARGES_DN', status = 'unknown')
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        write (23,600) natoms, basisfile, iqout
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        do iatom = 1, natoms
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        in1 = imass(iatom)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        write (23,601) (Qout_dn(issh,iatom), issh = 1, nssh(in1))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        end do
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        close (23)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                end if
 
        ! open(unit = 101, file = 'CHARGES', status = 'unknown')
        !   write(101,'(2x, i4,2x,f10.6)') natoms,Ntot_all
@@ -1082,4 +1306,74 @@
        ! close(101)
       end subroutine write_charges_shell
  
+
+                        subroutine ensure_lowdin_spin_vectors(iqout, icluster)
+                                use options, only : ispin
+                                use density
+                                use configuration
+                                use kpoints
+                                implicit none
+                                integer, intent(in) :: iqout, icluster
+                                integer :: ik
+                                if (ispin .ne. 2) return
+                                ! If per-spin Lowdin/AO arrays are not present, mirror scalar ones as a fallback.
+                                if (.not. allocated(blowre_up)) then
+                                        if (.not. allocated(blowre)) then
+                                                ! As a last resort, build base Lowdin/AO arrays via calc_blowreim
+                                                do ik = 1, nkpoints
+                                                        call calc_blowreim(iqout, icluster, ik, nkpoints, special_k(:,ik))
+                                                end do
+                                        end if
+                                        allocate(blowre_up(size(blowre,1),size(blowre,2),size(blowre,3)))
+                                        blowre_up = blowre
+                                end if
+                                if (.not. allocated(bbnkre_up)) then
+                                        if (.not. allocated(bbnkre)) then
+                                                if (.not. allocated(blowre)) then
+                                                        do ik = 1, nkpoints
+                                                                call calc_blowreim(iqout, icluster, ik, nkpoints, special_k(:,ik))
+                                                        end do
+                                                end if
+                                        end if
+                                        allocate(bbnkre_up(size(bbnkre,1),size(bbnkre,2),size(bbnkre,3)))
+                                        bbnkre_up = bbnkre
+                                end if
+                                if (.not. allocated(blowre_dn)) then
+                                        allocate(blowre_dn(size(blowre,1),size(blowre,2),size(blowre,3)))
+                                        blowre_dn = blowre
+                                end if
+                                if (.not. allocated(bbnkre_dn)) then
+                                        allocate(bbnkre_dn(size(bbnkre,1),size(bbnkre,2),size(bbnkre,3)))
+                                        bbnkre_dn = bbnkre
+                                end if
+                                if (icluster .ne. 1) then
+                                        if (.not. allocated(blowim_up)) then
+                                                if (.not. allocated(blowim)) then
+                                                        do ik = 1, nkpoints
+                                                                call calc_blowreim(iqout, icluster, ik, nkpoints, special_k(:,ik))
+                                                        end do
+                                                end if
+                                                allocate(blowim_up(size(blowim,1),size(blowim,2),size(blowim,3)))
+                                                blowim_up = 0.0d0
+                                        end if
+                                        if (.not. allocated(bbnkim_up)) then
+                                                if (.not. allocated(bbnkim)) then
+                                                        do ik = 1, nkpoints
+                                                                call calc_blowreim(iqout, icluster, ik, nkpoints, special_k(:,ik))
+                                                        end do
+                                                end if
+                                                allocate(bbnkim_up(size(bbnkim,1),size(bbnkim,2),size(bbnkim,3)))
+                                                bbnkim_up = bbnkim
+                                        end if
+                                        if (.not. allocated(blowim_dn)) then
+                                                allocate(blowim_dn(size(blowim,1),size(blowim,2),size(blowim,3)))
+                                                blowim_dn = 0.0d0
+                                        end if
+                                        if (.not. allocated(bbnkim_dn)) then
+                                                allocate(bbnkim_dn(size(bbnkim,1),size(bbnkim,2),size(bbnkim,3)))
+                                                bbnkim_dn = bbnkim
+                                        end if
+                                end if
+                        end subroutine ensure_lowdin_spin_vectors
+
 

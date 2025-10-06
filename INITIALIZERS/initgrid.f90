@@ -500,12 +500,16 @@
    allocate (rhoG0 (0:nrm-1))
    allocate (vcaG (0:nrm-1))
    allocate (vxcG (0:nrm-1))
+   allocate (drhoG_up (0:nrm-1))
+   allocate (drhoG_dn (0:nrm-1))
 
    vnaG = 0.0d0
    drhoG = 0.0d0
    rhoG0 = 0.0d0
    vcaG = 0.0d0
    vxcG = 0.0d0
+   drhoG_up = 0.0d0
+   drhoG_dn = 0.0d0
 
 ! --------------------------------------------------------------
 !         set up mapping NORMAL(REGULAR) mesh INTO EXTENDED-FD mesh

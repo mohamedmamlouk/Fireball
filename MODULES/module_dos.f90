@@ -5,6 +5,9 @@
     module module_dos
 
      complex, dimension (:,:,:), allocatable :: green
+     ! Spin-resolved Green's function accumulators for DOS (only when ispin>0)
+     complex, dimension (:,:,:), allocatable :: green_up
+     complex, dimension (:,:,:), allocatable :: green_dn
      real, dimension(:,:,:,:), allocatable   :: hr_box 
 ! variable bellow are defined in MODULES/neighbor_map.f90 now
 !    integer, dimension(:), allocatable      :: neighn_tot
@@ -29,6 +32,7 @@
      real, dimension (:), allocatable       :: DOS_total
      real, dimension (:,:), allocatable     :: States_total
      integer                                :: dstep !to count time inside dosng
+     integer                                :: dos_spin_channel = 0
 !End of dosng
    
     end module

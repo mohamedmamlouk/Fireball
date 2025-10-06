@@ -111,10 +111,13 @@
    real, target, dimension (:), allocatable :: vnaG
 ! Hartree potential (related to density0)
    real, target, dimension (:), allocatable :: vcaG
-! xc potential
+! xc potential (scalar)
    real, target, dimension (:), allocatable :: vxcG
-! variation of density
+! variation of density (total)
    real, target, dimension (:), allocatable :: drhoG
+! spin-resolved variations of density (only used when ispin>0); kept for diagnostics
+   real, target, dimension (:), allocatable :: drhoG_up
+   real, target, dimension (:), allocatable :: drhoG_dn
 ! atomic density
    real, target, dimension (:), allocatable :: rhoG0
 

@@ -89,6 +89,8 @@
         deallocate (vna)
         deallocate (vnl)
         deallocate (vxc)
+        if (allocated(vxc_up)) deallocate (vxc_up)
+        if (allocated(vxc_dn)) deallocate (vxc_dn)
         deallocate (vxc_1c)
 
         allocate (h_mat (numorb_max, numorb_max, neigh_max, natoms))
@@ -102,6 +104,8 @@
 
         allocate (vna (numorb_max, numorb_max, neigh_max, natoms))
         allocate (vxc (numorb_max, numorb_max, neigh_max, natoms))
+        allocate (vxc_up (numorb_max, numorb_max, neigh_max, natoms))
+        allocate (vxc_dn (numorb_max, numorb_max, neigh_max, natoms))
         allocate (vxc_1c (numorb_max, numorb_max, neigh_max, natoms))
 ! Stationary charges
        if (iqout .eq. 6) then

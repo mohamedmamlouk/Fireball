@@ -122,6 +122,8 @@
          real, dimension (:, :, :, :), allocatable :: vnl2c
          real, dimension (:, :, :, :), allocatable :: vnl3c
          real, dimension (:, :, :, :), allocatable :: vxc
+         real, dimension (:, :, :, :), allocatable :: vxc_up
+         real, dimension (:, :, :, :), allocatable :: vxc_dn
          real, dimension (:, :, :, :), allocatable :: vxc_1c
 
 ! These arrays store interactions which are needed for the DOGS 

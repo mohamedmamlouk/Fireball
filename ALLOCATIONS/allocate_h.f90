@@ -99,6 +99,8 @@
 
         allocate (vna (numorb_max, numorb_max, neigh_max, natoms))
         allocate (vxc (numorb_max, numorb_max, neigh_max, natoms))
+        allocate (vxc_up (numorb_max, numorb_max, neigh_max, natoms))
+        allocate (vxc_dn (numorb_max, numorb_max, neigh_max, natoms))
         allocate (vxc_1c (numorb_max, numorb_max, neigh_max, natoms))
 ! Stationary charges  
        if (iqout .eq. 6) then

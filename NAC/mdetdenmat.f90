@@ -65,6 +65,7 @@
         use neighbor_map
         use kpoints
         use nonadiabatic ! vlada
+        use options, only: ispin
 
         implicit none
 
@@ -112,6 +113,7 @@
         real gutr
         real pcharge
         real ztest
+        real :: sdeg
 	
 
         real, dimension (norbitals, nkpoints) :: foccupy
@@ -130,6 +132,11 @@
 ! ===========================================================================
 ! Initialize some things
         ai = cmplx(0.0d0,1.0d0)
+        if (ispin .gt. 0) then
+         sdeg = 2.0d0
+        else
+         sdeg = spin
+        end if
 ! jel: where you set rho to zero ??? JOM: in build_rho
         rhoPP = 0.0d0
 
@@ -246,7 +253,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*sdeg
 
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -318,7 +325,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*sdeg
 
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -400,7 +407,7 @@
 
 ! Loop over the special k points.
            do ikpoint = 1, nkpoints
-            aux1 = weight_k(ikpoint)*spin
+            aux1 = weight_k(ikpoint)*sdeg
             do iorbital = 1, norbitals
              if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
               aux2 = aux1*foccupy(iorbital,ikpoint)
@@ -580,9 +587,9 @@
         do ikpoint = 1, nkpoints
          do iorbital = 1, norbitals_new
           if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
-           ebs = ebs + weight_k(ikpoint)*spin*eigen_k(iorbital,ikpoint)      &
+           ebs = ebs + weight_k(ikpoint)*sdeg*eigen_k(iorbital,ikpoint)      &
      &                 *foccupy(iorbital,ikpoint)
-           ztest = ztest + weight_k(ikpoint)*spin*foccupy(iorbital,ikpoint)
+           ztest = ztest + weight_k(ikpoint)*sdeg*foccupy(iorbital,ikpoint)
           end if
          end do
         end do

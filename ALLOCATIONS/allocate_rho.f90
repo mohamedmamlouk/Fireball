@@ -92,6 +92,8 @@
 ! ===========================================================================
         allocate (cape (numorb_max, numorb_max, neigh_max, natoms))
         allocate (rho (numorb_max, numorb_max, neigh_max, natoms))
+        allocate (rho_up (numorb_max, numorb_max, neigh_max, natoms))
+        allocate (rho_dn (numorb_max, numorb_max, neigh_max, natoms))
         allocate (rhoPP (numorb_max, numorb_max, neighPP_max**2, natoms))
 
         allocate (cape_es (numorb_max, numorb_max, neigh_max, natoms))

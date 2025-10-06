@@ -404,12 +404,25 @@
 
 ! DIAGONALIZE THE HAMILTONIAN.
 ! ****************************************************************************
-        if (wrtout) then
-          write (*,*) '  '
-          write (*,*) ' Call diagonalizer for Hamiltonian. '
-          write (*,*) '            The energy eigenvalues: '
-          write (*,*) ' *********************************************** '
-        end if
+                  if (wrtout) then
+                         write (*,*) '  '
+                         if (ispin .eq. 2) then
+                                 if (ichan .eq. 1) then
+                                         write (*,*) ' Call diagonalizer for Hamiltonian_up'
+                                         write (*,*) '            The energy eigenvalues (up):'
+                                 else if (ichan .eq. -1) then
+                                         write (*,*) ' Call diagonalizer for Hamiltonian_dn'
+                                         write (*,*) '            The energy eigenvalues (down):'
+                                 else
+                                         write (*,*) ' Call diagonalizer for Hamiltonian (spin-scalar)'
+                                         write (*,*) '            The energy eigenvalues:'
+                                 end if
+                         else
+                                 write (*,*) ' Call diagonalizer for Hamiltonian.'
+                                 write (*,*) '            The energy eigenvalues:'
+                         end if
+                         write (*,*) ' *********************************************** '
+                  end if
 
 ! Eigenvectors are needed to calculate the charges and for forces!
         if (divide) then

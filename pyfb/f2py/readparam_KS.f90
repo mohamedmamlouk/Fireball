@@ -104,7 +104,7 @@
                                          idftd3, dftd3_func, dftd3_version, dftd3_tz, dftd3_s6,       &
                                          dftd3_rs6, dftd3_s18, dftd3_rs18, dftd3_alp, mix_embedding,  &
                                          cut_embedding, fdataLocation, verbosity, ntpr, restartxyz,   &
-                                         inputxyz, V_intra_dip, isocket, socket, inet, port, host
+                                         inputxyz, V_intra_dip, isocket, socket, inet, port, host, ispin
 
 ! Procedure
 ! ===========================================================================
@@ -330,7 +330,7 @@
         write (*,*) '  '
         write (*,*) ' The position-velocity filename: XXX.xv. '
         write (*,*) ' This file is input and output if nstepi .ne. 1.'
-        write (*,201) xvfile
+        write (*,*) ' 201) xvfile
 
         write (*,*) '  '
         write (*,*) ' The file name for the acfile: XXX.ac. '
@@ -896,6 +896,7 @@
         write (50, *) '  qstate            : ',qstate
         write (50, *) '  icluster          : ',icluster
         write (50, *) '  iensemble         : ',iensemble
+        write (50, *) '  ispin             : ',ispin
         write (50, *) '  ifixcharge        : ',ifixcharge
         write (50, *) '  ifixneigh         : ',ifixneigh
         write (50, *) '  iumbrella         : ',iumbrella

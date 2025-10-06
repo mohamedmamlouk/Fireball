@@ -60,6 +60,7 @@
      use neighbor_map
      use module_dos
      use configuration
+      use options, only: ispin
 
      implicit none
 
@@ -115,6 +116,7 @@
 
 ! Initialize some things
       write (*,*) 'Wellcome to dos subroutine ...  '
+      write (*,*) '  [dos] dos_spin_channel = ', dos_spin_channel
 
       a1 = (1.0d0, 0.0d0)
       a0 = (0.0d0, 0.0d0)
@@ -186,14 +188,30 @@
         norbj = 0
         norbjg = norb_beg
         in1 = imass(iatom)
-        do jatom = natom_beg,natom_end
+       do jatom = natom_beg,natom_end
          in2 = imass(jatom)
-         green(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie) =  &
-     &        green(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie)  &
-     &        + cexp((0.0,1.0)*(dot_product(k_temp(1:3),(ratom(1:3,iatom)      &
-     &        -ratom(1:3,jatom)))))*                                           &
-     &        greenk(norbig+1:norbig+num_orb(in1),norbjg+1:norbjg+num_orb(in2))&
-     &        *weightk
+      if (ispin .eq. 2 .and. dos_spin_channel .eq. +1) then
+          green_up(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie) =  &
+    &        green_up(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie)  &
+    &        + cexp((0.0,1.0)*(dot_product(k_temp(1:3),(ratom(1:3,iatom)      &
+    &        -ratom(1:3,jatom)))))*                                           &
+    &        greenk(norbig+1:norbig+num_orb(in1),norbjg+1:norbjg+num_orb(in2))&
+    &        *weightk
+      else if (ispin .eq. 2 .and. dos_spin_channel .eq. -1) then
+          green_dn(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie) =  &
+    &        green_dn(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie)  &
+    &        + cexp((0.0,1.0)*(dot_product(k_temp(1:3),(ratom(1:3,iatom)      &
+    &        -ratom(1:3,jatom)))))*                                           &
+    &        greenk(norbig+1:norbig+num_orb(in1),norbjg+1:norbjg+num_orb(in2))&
+    &        *weightk
+       else
+          green(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie) =  &
+    &        green(norbi+1:norbi+num_orb(in1),norbj+1:norbj+num_orb(in2),ie)  &
+    &        + cexp((0.0,1.0)*(dot_product(k_temp(1:3),(ratom(1:3,iatom)      &
+    &        -ratom(1:3,jatom)))))*                                           &
+    &        greenk(norbig+1:norbig+num_orb(in1),norbjg+1:norbjg+num_orb(in2))&
+    &        *weightk
+       end if
          norbj = norbj+num_orb(in2)
          norbjg = norbjg+num_orb(in2)
         end do ! jatom

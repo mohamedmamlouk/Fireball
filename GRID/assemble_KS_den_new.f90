@@ -63,6 +63,7 @@
    use grid
    use density
    use charges
+   use options, only : ispin
    use outputs
    implicit none
  
@@ -145,7 +146,11 @@
     resf(index) = drhoG(index)
    enddo
 ! reset variables
-   drhoG = 0.0d0
+    drhoG = 0.0d0
+    if (ispin .gt. 0) then
+       drhoG_up = 0.0d0
+       drhoG_dn = 0.0d0
+    end if
    
 
 ! Loop over atoms 
@@ -170,9 +175,13 @@
           
 ! assemble density
          dens = 0.0d0
-         do imu = 1, num_orb(in1)
+             do imu = 1, num_orb(in1)
           psi2 = psi2m(imu,imesh,iatom)
-          dens = dens + rho(imu,imu,ineigh,iatom)*psi2
+               dens = dens + rho(imu,imu,ineigh,iatom)*psi2
+               if (ispin .gt. 0) then
+                  drhoG_up(ind) = drhoG_up(ind) + rho_up(imu,imu,ineigh,iatom)*psi2
+                  drhoG_dn(ind) = drhoG_dn(ind) + rho_dn(imu,imu,ineigh,iatom)*psi2
+               end if
          enddo ! do imu
 ! store variation of density at given point
          drhoG(ind) = dens + drhoG(ind)
@@ -188,10 +197,14 @@
 
 ! assemble density
         dens = 0.0d0
-        do inu = 1, num_orb(in1)
+            do inu = 1, num_orb(in1)
          do imu = 1, num_orb(in2)
-          dens = dens + rho(inu,imu,ineigh,iatom)                &
+               dens = dens + rho(inu,imu,ineigh,iatom)                &
       &        *psi22m(inu,imu,imesh,ineigh,iatom)
+               if (ispin .gt. 0) then
+                  drhoG_up(ind) = drhoG_up(ind) + rho_up(inu,imu,ineigh,iatom) * psi22m(inu,imu,imesh,ineigh,iatom)
+                  drhoG_dn(ind) = drhoG_dn(ind) + rho_dn(inu,imu,ineigh,iatom) * psi22m(inu,imu,imesh,ineigh,iatom)
+               end if
          enddo ! do inu
         enddo ! do imu
 
@@ -215,13 +228,21 @@
 ! check total density after renormalization
    dens = 0.0d0
    do i = 0,nrm-1
-    drhoG(i) = drhoG(i)*renorm
+      drhoG(i) = drhoG(i)*renorm
+      if (ispin .gt. 0) then
+         drhoG_up(i) = drhoG_up(i)*renorm
+         drhoG_dn(i) = drhoG_dn(i)*renorm
+      end if
     dens = dens + drhoG(i)*dvol
    enddo
    write (*,*) ' -- Total density after renormalization =',dens
 
 ! get drho (rest atomic charge)
-   drhoG = drhoG - rhoG0
+    drhoG = drhoG - rhoG0
+    if (ispin .gt. 0) then
+       drhoG_up = drhoG_up - 0.5d0*rhoG0
+       drhoG_dn = drhoG_dn - 0.5d0*rhoG0
+    end if
 
 ! evaluate residua of drhoG
    dmax = 0.0d0

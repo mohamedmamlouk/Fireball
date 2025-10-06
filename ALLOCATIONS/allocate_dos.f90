@@ -58,6 +58,7 @@
       use module_dos
       use neighbor_map
       use interactions
+      use options
       implicit none
 
 ! Argument Declaration and Description
@@ -73,6 +74,15 @@
       if (iwrtdos .ge. 1) then 
        allocate (green(norb_act, norb_act, nener))
        green = 0.0d0
+                   ! If spin mode enabled, also prepare per-spin accumulators
+                  if (allocated(green_up)) deallocate(green_up)
+                  if (allocated(green_dn)) deallocate(green_dn)
+                  if (ispin .eq. 2) then
+                         allocate (green_up(norb_act, norb_act, nener))
+                         allocate (green_dn(norb_act, norb_act, nener))
+                         green_up = (0.0d0, 0.0d0)
+                         green_dn = (0.0d0, 0.0d0)
+                   end if
       end if 
 
       return

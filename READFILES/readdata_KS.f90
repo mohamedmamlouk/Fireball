@@ -123,26 +123,25 @@
      &                 ioff2c(interaction), nzx)
         end if
 
-        interaction = 9
-        write (*,*) '  '
-        write (*,*) ' Calling read_2c for 2-Center Interaction #',interaction
-        write (*,100)
-        call read_2c (interaction, nspecies, itheory,ioff2c(interaction), nzx)
+           interaction = 9
+           write (*,*) '  '
+           write (*,*) ' Calling read_2c for 2-Center Interaction #',interaction
+           write (*,100)
+           call read_2c (interaction, nspecies, itheory,ioff2c(interaction), nzx)
 
+                interaction = 10
+                write (*,*) '  '
+                write (*,*) ' Calling read_2c for 2-Center Interaction # ',interaction
+                write (*,100)
+                call read_2c (interaction, nspecies, itheory, &
+        &                  ioff2c(interaction), nzx)
 
-          interaction = 10
-          write (*,*) '  '
-          write (*,*) ' Calling read_2c for 2-Center Interaction # ',interaction
-          write (*,100)
-          call read_2c (interaction, nspecies, itheory, &
-     &                  ioff2c(interaction), nzx)
-
-          interaction = 11
-          write (*,*) '  '
-          write (*,*) ' Calling read_2c for 2-Center Interaction # ',interaction
-          write (*,100)
-          call read_2c (interaction, nspecies, itheory,&
-     &                  ioff2c(interaction), nzx)
+                interaction = 11
+                write (*,*) '  '
+                write (*,*) ' Calling read_2c for 2-Center Interaction # ',interaction
+                write (*,100)
+                call read_2c (interaction, nspecies, itheory,&
+        &                  ioff2c(interaction), nzx)
 
         interaction = 12
         write (*,*) '  '

@@ -53,9 +53,10 @@
 !
 ! Program Declaration
 ! ===========================================================================
-        subroutine denmat (ifixcharge, iqout, icluster, iwrtefermi, tempfe,  &
-        &                  ebs, iwrtpop, bmix, Kscf, igap)
-        use charges
+    subroutine denmat (ifixcharge, iqout, icluster, iwrtefermi, tempfe,  &
+    &                  ebs, iwrtpop, bmix, Kscf, igap)
+  use charges
+  use options, only : ispin
         use configuration
         use constants_fireball
         use density
@@ -66,6 +67,41 @@
         use hartree_fock
         use outputs, only : iwrtcharges
         implicit none
+
+! Explicit interfaces for procedures with OPTIONAL/assumed-shape dummies
+        interface
+          subroutine build_rho_channel(cre, iocc, focc, evals, cim)
+            implicit none
+            real,    intent(in) :: cre(:,:,:)
+            integer, intent(in) :: iocc(:,:)
+            real,    intent(in) :: focc(:,:)
+            real,    intent(in), optional :: evals(:,:)
+            real,    intent(in), optional :: cim(:,:,:)
+          end subroutine build_rho_channel
+
+          subroutine build_rhoPP_channel(cre, iocc, focc, cim)
+            implicit none
+            real,    intent(in) :: cre(:,:,:)
+            integer, intent(in) :: iocc(:,:)
+            real,    intent(in) :: focc(:,:)
+            real,    intent(in), optional :: cim(:,:,:)
+          end subroutine build_rhoPP_channel
+
+          subroutine LOWDIN_CHARGES_SPIN(ioccupy_k,foccupy,chan,Qaccum,Qaccum_tot)
+            implicit none
+            integer, intent(in) :: chan
+            integer,intent(in) :: ioccupy_k(:,:)
+            real,intent(in)    :: foccupy(:,:)
+            real, intent(inout) :: Qaccum(:,:)
+            real, intent(inout) :: Qaccum_tot(:)
+          end subroutine LOWDIN_CHARGES_SPIN
+
+          subroutine calc_blowreim(iqout, icluster, ikpoint, nkpoints, sks)
+            implicit none
+            integer, intent(in) :: iqout, icluster, ikpoint, nkpoints
+            real,    intent(in) :: sks(3)
+          end subroutine calc_blowreim
+        end interface
 
 ! Argument Declaration and Description
 ! ===========================================================================
@@ -104,11 +140,15 @@
         integer mmu
         integer noccupy
         integer nnu
+  ! debug helpers for spin charges
+  real :: sumfup, sumfdn, nrm_up, nrm_dn
+  real :: su, sd
+  integer :: kk
         integer :: info, lwork
         integer, dimension(100) :: work
 
-        integer, dimension (norbitals) :: ioccupy
-        integer, dimension (norbitals, nkpoints) :: ioccupy_k
+  integer, dimension (norbitals) :: ioccupy
+  integer, dimension (norbitals, nkpoints) :: ioccupy_k
 
         real aux1, aux2, aux3
         real deltae
@@ -118,7 +158,7 @@
         real ztest
         real checksum
         real Wmu
-        real, dimension (norbitals, nkpoints) :: foccupy
+  real, dimension (norbitals, nkpoints) :: foccupy
         real, dimension (natoms) :: pqmu
         real, dimension (natoms) :: QoutTot
 
@@ -127,13 +167,19 @@
         complex phase, phasex
         complex step1, step2
 
-        logical read_occupy
+  logical read_occupy
+
+  ! Spin-degenerate temp arrays (allocated only when ispin>0)
+  integer, allocatable :: iup(:,:), idn(:,:)
+  real,    allocatable :: fup(:,:), fdn(:,:)
+  real :: spin_eff
 ! Procedure
 ! ===========================================================================
 ! Initialize some things
-        ai = cmplx(0.0d0,1.0d0)
-! jel: where you set rho to zero ??? JOM: in build_rho
-        rhoPP = 0.0d0
+  ai    = cmplx(0.0d0,1.0d0)
+  rho   = 0.0d0
+  cape  = 0.0d0
+  rhoPP = 0.0d0
 
 !                     C H A R G E    O C C U P A T I O N S
 ! ****************************************************************************
@@ -154,7 +200,16 @@
          end if
          do imu = 1, noccupy
           read (22,*) iband, deltae
-          eigen_k(iband,1:nkpoints) = eigen_k(iband,1:nkpoints) + deltae
+          if (ispin .eq. 2) then
+            if (.not. allocated(eigen_up_k) .or. .not. allocated(eigen_dn_k)) then
+              write (*,*) 'OCCUPATION: spin mode but eigen_up/dn not available'
+              stop
+            end if
+            eigen_up_k(iband,1:nkpoints) = eigen_up_k(iband,1:nkpoints) + deltae
+            eigen_dn_k(iband,1:nkpoints) = eigen_dn_k(iband,1:nkpoints) + deltae
+          else
+            eigen_k(iband,1:nkpoints) = eigen_k(iband,1:nkpoints) + deltae
+          end if
           ioccupy(imu) = iband
          end do
          close (unit = 22)
@@ -228,7 +283,43 @@
 
 ! ****************************************************************************
 ! Get the Fermi energy.
-        call fermie (norbitals, ztot, eigen_k, efermi, ioccupy_k, foccupy)
+  if (ispin .eq. 2) then
+     ! Spin-degenerate split path: compute spin-up/down occupations with a common EF,
+     ! then map back to legacy scalars by summing channels. We also neutralize the
+     ! legacy global spin factor via spin_eff below.
+     if (.not. allocated(iup)) allocate(iup(norbitals,nkpoints), idn(norbitals,nkpoints))
+     if (.not. allocated(fup)) allocate(fup(norbitals,nkpoints), fdn(norbitals,nkpoints))
+    ! Ensure spin-resolved eigenvalue arrays exist in non-KS path; seed from scalar eigen_k
+    if (.not. allocated(eigen_up_k)) then
+      allocate(eigen_up_k(norbitals, nkpoints))
+      eigen_up_k = eigen_k
+    end if
+    if (.not. allocated(eigen_dn_k)) then
+      allocate(eigen_dn_k(norbitals, nkpoints))
+      eigen_dn_k = eigen_k
+    end if
+  ! Use per-spin spectra to build per-spin occupations
+  call fermie_dispatch(norbitals, ztot, eigen_up_k, eigen_dn_k, efermi, &
+   &                        iup, idn, fup, fdn, ispin)
+     ioccupy_k = max(iup, idn)
+     foccupy   = (fup + fdn)
+     spin_eff = 1.0d0
+     ! Debug: report fup/fdn max per call
+     sumfup = 0.0d0; sumfdn = 0.0d0
+     nrm_up = -1.0d0; nrm_dn = -1.0d0
+     do ikpoint = 1, nkpoints
+       do kk = 1, norbitals
+         if (fup(kk,ikpoint) > sumfup) sumfup = fup(kk,ikpoint)
+         if (fdn(kk,ikpoint) > sumfdn) sumfdn = fdn(kk,ikpoint)
+       end do
+     end do
+     open(unit=77,file='DEBUG_SPIN',status='unknown',position='append')
+     write(77,'(A,1X,F8.5,1X,F8.5)') 'FUP_MAX FDN_MAX', sumfup, sumfdn
+     close(77)
+   else
+     call fermie (norbitals, ztot, eigen_k, efermi, ioccupy_k, foccupy)
+     spin_eff = dble(spin)
+   end if
         if (iwrtefermi .eq. 1) then
          write (*,*) '  '
          write (*,*) ' We write out the occupancies of the levels  '
@@ -259,6 +350,46 @@
 !
 !                      C O M P U T E    D E N S I T I E S
 ! ****************************************************************************
+        if (ispin .eq. 2) then
+          ! Spin-collinear: build per channel and sum implicitly into rho/cape
+          rho  = 0.0d0
+          cape = 0.0d0
+          ! Ensure per-spin AO projection matrices exist; if missing, build/mirror now
+          if (.not. allocated(bbnkre_up) .or. .not. allocated(bbnkre_dn)) then
+            if (.not. allocated(bbnkre)) then
+              do ikpoint = 1, nkpoints
+                call calc_blowreim(iqout, icluster, ikpoint, nkpoints, special_k(:,ikpoint))
+              end do
+            end if
+            if (.not. allocated(bbnkre_up)) allocate(bbnkre_up(norbitals,norbitals,nkpoints))
+            if (.not. allocated(bbnkre_dn)) allocate(bbnkre_dn(norbitals,norbitals,nkpoints))
+            bbnkre_up = bbnkre
+            bbnkre_dn = bbnkre
+          end if
+          if (icluster .ne. 1) then
+            if (.not. allocated(bbnkim_up) .or. .not. allocated(bbnkim_dn)) then
+              if (.not. allocated(bbnkim)) then
+                do ikpoint = 1, nkpoints
+                  call calc_blowreim(iqout, icluster, ikpoint, nkpoints, special_k(:,ikpoint))
+                end do
+              end if
+              if (.not. allocated(bbnkim_up)) allocate(bbnkim_up(norbitals,norbitals,nkpoints))
+              if (.not. allocated(bbnkim_dn)) allocate(bbnkim_dn(norbitals,norbitals,nkpoints))
+              bbnkim_up = bbnkim
+              bbnkim_dn = bbnkim
+            end if
+          end if
+          if (icluster .ne. 1 .and. allocated(bbnkim_up)) then
+            call build_rho_channel(bbnkre_up, iup, fup, eigen_up_k, bbnkim_up)
+          else
+            call build_rho_channel(bbnkre_up, iup, fup, eigen_up_k)
+          end if
+          if (icluster .ne. 1 .and. allocated(bbnkim_dn)) then
+            call build_rho_channel(bbnkre_dn, idn, fdn, eigen_dn_k, bbnkim_dn)
+          else
+            call build_rho_channel(bbnkre_dn, idn, fdn, eigen_dn_k)
+          end if
+        else
 ! Loop over all atoms iatom in the unit cell, and then over all its neighbors.
         do iatom = 1, natoms
          in1 = imass(iatom)
@@ -272,7 +403,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+  phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin_eff
 
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -326,12 +457,26 @@
 ! Finish loop over atoms and neighbors.
          end do
         end do
+  end if
 
 
 !++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 !                   M A T R I X     D E N S I T Y
 !                          PP-neighbors
 !++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+        if (ispin .eq. 2) then
+          rhoPP = 0.0d0
+          if (icluster .ne. 1 .and. allocated(bbnkim_up)) then
+            call build_rhoPP_channel(bbnkre_up, iup, fup, bbnkim_up)
+          else
+            call build_rhoPP_channel(bbnkre_up, iup, fup)
+          end if
+          if (icluster .ne. 1 .and. allocated(bbnkim_dn)) then
+            call build_rhoPP_channel(bbnkre_dn, idn, fdn, bbnkim_dn)
+          else
+            call build_rhoPP_channel(bbnkre_dn, idn, fdn)
+          end if
+        else
 ! Loop over all atoms iatom in the unit cell, and then over all its neighbors.
         do iatom = 1, natoms
          in1 = imass(iatom)
@@ -344,7 +489,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+  phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin_eff
 
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -399,6 +544,7 @@
 ! Finish loop over atoms and neighbors.
          end do
         end do
+  end if
 
 
         if (ifixcharge .eq. 1) then
@@ -410,22 +556,94 @@
            do issh = 1, nssh(in1)
             Qout(issh,iatom) = Qin(issh,iatom)
             if (iqout .eq. 1 .or. iqout .eq. 3) then
-              QLowdin_TOT(iatom) =  QLowdin_TOT(iatom) +Qin(issh,iatom)
+              QLowdin_TOT(iatom) =  QLowdin_TOT(iatom) + Qin(issh,iatom)
             end if
             if (iqout .eq. 2 .or. iqout .eq. 4) then
-              QMulliken_TOT(iatom) = QMulliken_TOT(iatom) +Qin(issh,iatom)
+              QMulliken_TOT(iatom) = QMulliken_TOT(iatom) + Qin(issh,iatom)
             end if
            end do
           end do
 
-        else !ifixcharge
+        else ! ifixcharge
 
 
 
           if (iqout .eq. 1 .or. iqout .eq. 3) then
-           Qout = 0.0d0
-           QLowdin_TOT = 0.0d0
-           call LOWDIN_CHARGES(ioccupy_k,foccupy)
+            Qout = 0.0d0
+            QLowdin_TOT = 0.0d0
+            if (ispin .eq. 2) then
+              if (.not. allocated(Qout_up)) allocate(Qout_up(size(Qout,1),natoms))
+              if (.not. allocated(Qout_dn)) allocate(Qout_dn(size(Qout,1),natoms))
+              Qout_up = 0.0d0
+              Qout_dn = 0.0d0
+              ! Rebuild Lowdin/AO vectors for current H,S to avoid stale/missing data,
+              ! then mirror into spin channels before computing spin-resolved charges.
+              do ikpoint = 1, nkpoints
+                call calc_blowreim(iqout, icluster, ikpoint, nkpoints, special_k(:,ikpoint))
+              end do
+              if (.not. allocated(blowre_up)) allocate(blowre_up(norbitals,norbitals,nkpoints))
+              if (.not. allocated(bbnkre_up)) allocate(bbnkre_up(norbitals,norbitals,nkpoints))
+              if (.not. allocated(blowre_dn)) allocate(blowre_dn(norbitals,norbitals,nkpoints))
+              if (.not. allocated(bbnkre_dn)) allocate(bbnkre_dn(norbitals,norbitals,nkpoints))
+              blowre_up = blowre
+              bbnkre_up = bbnkre
+              blowre_dn = blowre
+              bbnkre_dn = bbnkre
+              if (icluster .ne. 1) then
+                if (.not. allocated(blowim_up)) allocate(blowim_up(norbitals,norbitals,nkpoints))
+                if (.not. allocated(bbnkim_up)) allocate(bbnkim_up(norbitals,norbitals,nkpoints))
+                if (.not. allocated(blowim_dn)) allocate(blowim_dn(norbitals,norbitals,nkpoints))
+                if (.not. allocated(bbnkim_dn)) allocate(bbnkim_dn(norbitals,norbitals,nkpoints))
+                blowim_up = 0.0d0
+                bbnkim_up = bbnkim
+                blowim_dn = 0.0d0
+                bbnkim_dn = bbnkim
+              end if
+
+              ! Debug: write quick diagnostics about fup/fdn and Lowdin norms
+              if (Kscf .eq. 1) then
+                sumfup = 0.0d0; sumfdn = 0.0d0; nrm_up = 0.0d0; nrm_dn = 0.0d0
+                do ikpoint = 1, nkpoints
+                  do kk = 1, norbitals
+                    sumfup = sumfup + fup(kk,ikpoint)*weight_k(ikpoint)
+                    sumfdn = sumfdn + fdn(kk,ikpoint)*weight_k(ikpoint)
+                  end do
+                end do
+                do kk = 1, norbitals
+                  nrm_up = nrm_up + blowre_up(kk,1,1)**2
+                  nrm_dn = nrm_dn + blowre_dn(kk,1,1)**2
+                end do
+                open(unit=77,file='DEBUG_SPIN',status='unknown',position='append')
+                write(77,'(A,1X,F12.6,1X,F12.6,1X,F12.6,1X,F12.6)') 'sumfup sumfdn nrm_up nrm_dn', sumfup, sumfdn, nrm_up, nrm_dn
+                close(77)
+              end if
+
+              call LOWDIN_CHARGES_SPIN(iup, fup, +1, Qout_up, QLowdin_TOT)
+              call LOWDIN_CHARGES_SPIN(idn, fdn, -1, Qout_dn, QLowdin_TOT)
+              if (Kscf .eq. 1) then
+                do iatom = 1, natoms
+                  in1 = imass(iatom)
+                  su = 0.0d0; sd = 0.0d0
+                  do issh = 1, nssh(in1)
+                    su = su + Qout_up(issh,iatom)
+                    sd = sd + Qout_dn(issh,iatom)
+                  end do
+                  open(unit=77,file='DEBUG_SPIN',status='unknown',position='append')
+                  write(77,'(A,1X,I3,1X,2F12.6)') 'atom su sd', iatom, su, sd
+                  close(77)
+                end do
+              end if
+              Qout        = Qout_up + Qout_dn
+              QLowdin_TOT = 0.0d0
+              do iatom = 1, natoms
+                in1 = imass(iatom)
+                do issh = 1, nssh(in1)
+                  QLowdin_TOT(iatom) = QLowdin_TOT(iatom) + Qout(issh,iatom)
+                end do
+              end do
+            else
+              call LOWDIN_CHARGES(ioccupy_k,foccupy)
+            end if
           end if !iqout = 1,3
  
           if (iqout .eq. 2) then
@@ -610,15 +828,30 @@
 ! Compute ebs, the band structure energy.
         ebs = 0.0d0
         ztest = 0.0d0
-        do ikpoint = 1, nkpoints
-         do iorbital = 1, norbitals_new
-          if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
-           ebs = ebs + weight_k(ikpoint)*spin*eigen_k(iorbital,ikpoint)      &
-     &                 *foccupy(iorbital,ikpoint)
-           ztest = ztest + weight_k(ikpoint)*spin*foccupy(iorbital,ikpoint)
-          end if
-         end do
-        end do
+        if (ispin .eq. 2) then
+          ! Sum explicit spin-channel contributions using per-spin spectra and occupations
+          do ikpoint = 1, nkpoints
+            do iorbital = 1, norbitals_new
+              if (iup(iorbital,ikpoint) .eq. 1) then
+                ebs = ebs + weight_k(ikpoint) * eigen_up_k(iorbital,ikpoint) * fup(iorbital,ikpoint)
+                ztest = ztest + weight_k(ikpoint) * fup(iorbital,ikpoint)
+              end if
+              if (idn(iorbital,ikpoint) .eq. 1) then
+                ebs = ebs + weight_k(ikpoint) * eigen_dn_k(iorbital,ikpoint) * fdn(iorbital,ikpoint)
+                ztest = ztest + weight_k(ikpoint) * fdn(iorbital,ikpoint)
+              end if
+            end do
+          end do
+        else
+          do ikpoint = 1, nkpoints
+            do iorbital = 1, norbitals_new
+              if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
+                ebs = ebs + weight_k(ikpoint)*spin_eff * eigen_k(iorbital,ikpoint)*foccupy(iorbital,ikpoint)
+                ztest = ztest + weight_k(ikpoint)*spin_eff * foccupy(iorbital,ikpoint)
+              end if
+            end do
+          end do
+        end if
 
 ! Test to make sure we get the proper number of states.
         if (abs(ztest - ztot) .gt. 1.0d-02) then
@@ -639,9 +872,199 @@
         return
       end subroutine denmat
 
+      ! Unified builders with optional imaginary part and (for rho) optional evals.
+  subroutine build_rho_channel(cre, iocc, focc, evals, cim)
+  use configuration; use density; use interactions; use neighbor_map; use kpoints; use options, only: icluster
+        implicit none
+        real,    intent(in) :: cre(:,:,:)
+        integer, intent(in) :: iocc(:,:)
+        real,    intent(in) :: focc(:,:)
+        real,    intent(in), optional :: evals(:,:)
+        real,    intent(in), optional :: cim(:,:,:)
+        integer :: iatom,jatom,in1,in2,ineigh,ikpoint,iband,imu,inu,mmu,nnu,mbeta
+        real    :: dot,gutr
+        real, dimension(3) :: vec
+        complex :: ai, phase, phasex, step1, step2
+        logical :: use_im
+  real, parameter :: occ_eps = 1.0d-12
+        ai = cmplx(0.0d0,1.0d0)
+        use_im = present(cim) .and. (icluster .ne. 1)
+        do iatom = 1, natoms
+          in1 = imass(iatom)
+          do ineigh = 1, neighn(iatom)
+            mbeta = neigh_b(ineigh,iatom)
+            jatom = neigh_j(ineigh,iatom)
+            in2 = imass(jatom)
+            vec = xl(:,mbeta) + ratom(:,jatom) - ratom(:,iatom)
+            do ikpoint = 1, nkpoints
+              dot    = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2) + special_k(3,ikpoint)*vec(3)
+              phasex = cmplx(cos(dot),sin(dot)) * weight_k(ikpoint)
+              do iband = 1, norbitals_new
+                if (focc(iband,ikpoint) .gt. occ_eps) then
+                  phase = phasex * focc(iband,ikpoint)
+                  do imu = 1, num_orb(in1)
+                    mmu = imu + degelec(iatom)
+                    if (use_im) then
+                      step1 = phase*(cre(mmu,iband,ikpoint) - ai*cim(mmu,iband,ikpoint))
+                    else
+                      step1 = phase*cre(mmu,iband,ikpoint)
+                    end if
+                    do inu = 1, num_orb(in2)
+                      nnu = inu + degelec(jatom)
+                      if (use_im) then
+                        step2 = step1*(cre(nnu,iband,ikpoint) + ai*cim(nnu,iband,ikpoint))
+                      else
+                        step2 = step1*cre(nnu,iband,ikpoint)
+                      end if
+                      gutr = real(step2)
+                      rho(imu,inu,ineigh,iatom)  = rho(imu,inu,ineigh,iatom)  + gutr
+                      if (present(evals)) then
+                        cape(imu,inu,ineigh,iatom) = cape(imu,inu,ineigh,iatom) + evals(iband,ikpoint)*gutr
+                      end if
+                    end do
+                  end do
+                end if
+              end do
+            end do
+          end do
+        end do
+      end subroutine build_rho_channel
+
+  subroutine build_rhoPP_channel(cre, iocc, focc, cim)
+  use configuration; use density; use interactions; use neighbor_map; use kpoints; use options, only: icluster
+        implicit none
+        real,    intent(in) :: cre(:,:,:)
+        integer, intent(in) :: iocc(:,:)
+        real,    intent(in) :: focc(:,:)
+        real,    intent(in), optional :: cim(:,:,:)
+        integer :: iatom,jatom,in1,in2,ineigh,ikpoint,iband,imu,inu,mmu,nnu,mbeta
+        real    :: dot,gutr
+        real, dimension(3) :: vec
+        complex :: ai, phase, phasex, step1, step2
+        logical :: use_im
+  real, parameter :: occ_eps = 1.0d-12
+        ai = cmplx(0.0d0,1.0d0)
+        use_im = present(cim) .and. (icluster .ne. 1)
+        do iatom = 1, natoms
+          in1 = imass(iatom)
+          do ineigh = 1, neighPPn(iatom)
+            mbeta = neighPP_b(ineigh,iatom)
+            jatom = neighPP_j(ineigh,iatom)
+            in2 = imass(jatom)
+            vec = xl(:,mbeta) + ratom(:,jatom) - ratom(:,iatom)
+            do ikpoint = 1, nkpoints
+              dot    = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2) + special_k(3,ikpoint)*vec(3)
+              phasex = cmplx(cos(dot),sin(dot)) * weight_k(ikpoint)
+              do iband = 1, norbitals_new
+                if (focc(iband,ikpoint) .gt. occ_eps) then
+                  phase = phasex * focc(iband,ikpoint)
+                  do imu = 1, num_orb(in1)
+                    mmu = imu + degelec(iatom)
+                    if (use_im) then
+                      step1 = phase*(cre(mmu,iband,ikpoint) - ai*cim(mmu,iband,ikpoint))
+                    else
+                      step1 = phase*cre(mmu,iband,ikpoint)
+                    end if
+                    do inu = 1, num_orb(in2)
+                      nnu = inu + degelec(jatom)
+                      if (use_im) then
+                        step2 = step1*(cre(nnu,iband,ikpoint) + ai*cim(nnu,iband,ikpoint))
+                      else
+                        step2 = step1*cre(nnu,iband,ikpoint)
+                      end if
+                      gutr = real(step2)
+                      rhoPP(imu,inu,ineigh,iatom) = rhoPP(imu,inu,ineigh,iatom) + gutr
+                    end do
+                  end do
+                end if
+              end do
+            end do
+          end do
+        end do
+      end subroutine build_rhoPP_channel
+
+  ! Spin-aware Lowdin charges using per-spin Lowdin eigenvectors (blow*_{up,dn}).
+  ! chan = +1 (up) or -1 (down). Qaccum and Qaccum_tot are outputs.
+        subroutine LOWDIN_CHARGES_SPIN(ioccupy_k,foccupy,chan,Qaccum,Qaccum_tot)
+          use charges
+          use options, only : ispin, icluster
+          use density
+          use configuration
+          use interactions
+          use kpoints
+          use constants_fireball
+          implicit none
+          integer, intent(in) :: chan
+          integer,intent(in) :: ioccupy_k(:,:)
+          real,intent(in)    :: foccupy(:,:)
+          real, intent(inout), dimension(:,:) :: Qaccum
+          real, intent(inout), dimension(:)   :: Qaccum_tot
+          integer :: iatom, ikpoint, iorbital, in1, issh, mqn, imu, mmu
+          real :: aux1, aux2, contrib
+          real :: maxf
+          real, dimension(natoms) :: sumAtom
+          real, parameter :: occ_eps = 1.0d-12
+
+          if (ispin .ne. 2) return
+
+          if (.not. allocated(blowre_up) .or. .not. allocated(blowre_dn)) then
+            write(*,*) 'ERROR: blowre_up/dn non alloues: vecteurs Lowdin par spin manquants.'
+            stop 9993
+          end if
+
+          Qaccum = 0.0d0
+          ! Do NOT reset Qaccum_tot here; caller may accumulate across channels
+          sumAtom = 0.0d0
+          maxf = 0.0d0
+
+          do iatom = 1, natoms
+            in1 = imass(iatom)
+            do ikpoint = 1, nkpoints
+              aux1 = weight_k(ikpoint)  ! per-channel, no spin factor
+              do iorbital = 1, norbitals
+                ! Use fractional occupancy threshold to include partially filled states
+                if (foccupy(iorbital,ikpoint) .gt. occ_eps) then
+                  aux2 = aux1 * foccupy(iorbital,ikpoint)
+                  if (foccupy(iorbital,ikpoint) .gt. maxf) maxf = foccupy(iorbital,ikpoint)
+                  imu = 0
+                  do issh = 1, nssh(in1)
+                    do mqn = 1, 2*lssh(issh,in1) + 1
+                      imu = imu + 1
+                      mmu = imu + degelec(iatom)
+                      if (icluster .ne. 1) then
+                        if (chan .gt. 0) then
+                          contrib = aux2 * (blowre_up(mmu,iorbital,ikpoint)**2 + blowim_up(mmu,iorbital,ikpoint)**2)
+                        else
+                          contrib = aux2 * (blowre_dn(mmu,iorbital,ikpoint)**2 + blowim_dn(mmu,iorbital,ikpoint)**2)
+                        end if
+                      else
+                        if (chan .gt. 0) then
+                          contrib = aux2 * blowre_up(mmu,iorbital,ikpoint)**2
+                        else
+                          contrib = aux2 * blowre_dn(mmu,iorbital,ikpoint)**2
+                        end if
+                      end if
+                      Qaccum(issh,iatom) = Qaccum(issh,iatom) + contrib
+                      Qaccum_tot(iatom)  = Qaccum_tot(iatom)  + contrib
+                      sumAtom(iatom)     = sumAtom(iatom) + contrib
+                    end do
+                  end do
+                end if
+              end do
+            end do
+          end do
+          open(unit=77,file='DEBUG_SPIN',status='unknown',position='append')
+          write(77,'(A,1X,I2,1X,F10.6,1X,A,1X,I5,1X,I5)') 'CHAN maxf', chan, maxf, 'sizes norb nk', norbitals, nkpoints
+          write(77,'(A,1X,I2,1X,F10.6,1X,F10.6)') 'CHAN focc(1,1-2)', chan, foccupy(1,1), merge(foccupy(2,1),0.0d0, norbitals>=2)
+          do iatom = 1, natoms
+            write(77,'(A,1X,I3,1X,F12.6)') 'CHAN sumAtom', iatom, sumAtom(iatom)
+          end do
+          close(77)
+        end subroutine LOWDIN_CHARGES_SPIN
+
       subroutine LOWDIN_CHARGES(ioccupy_k,foccupy)
         use charges
-        use options
+        use options, only : ispin, icluster
         use density
         use configuration
         use interactions
@@ -657,6 +1080,7 @@
         integer mqn
         integer iorbital
         real aux1, aux2, aux3
+        real :: spin_eff
 
         integer,intent(in), dimension (norbitals, nkpoints) :: ioccupy_k
         real,intent(in), dimension (norbitals, nkpoints) :: foccupy
@@ -664,10 +1088,16 @@
         Qout = 0.0d0
         QLowdin_TOT = 0.0d0
 
+  if (ispin .eq. 2) then
+          spin_eff = 1.0d0
+        else
+          spin_eff = dble(spin)
+        end if
+
         do iatom = 1, natoms
          in1 = imass(iatom)
          do ikpoint = 1, nkpoints
-           aux1 = weight_k(ikpoint)*spin
+           aux1 = weight_k(ikpoint)*spin_eff
            do iorbital = 1, norbitals
             if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
              aux2 = aux1*foccupy(iorbital,ikpoint)
@@ -1062,7 +1492,7 @@
           qmod=qmod**0.5
           dq=qmod/gmod
           !obtenemos el min
-          x=get_min_parabola(-dq,0,dq,Ep2(Q0-dq*g,A,c,nssh_tot,nalpha),Ep2(Q0,A,c,nssh_tot,nalpha),Ep2(Q0+dq*g,A,c,nssh_tot,nalpha))
+          x=get_min_parabola(-dq,0.0d0,dq,Ep2(Q0-dq*g,A,c,nssh_tot,nalpha),Ep2(Q0,A,c,nssh_tot,nalpha),Ep2(Q0+dq*g,A,c,nssh_tot,nalpha))
           Q=Q0+x*g
 
           diff_err=Ep2(Q0,A,c,nssh_tot,nalpha)-Ep2(Q,A,c,nssh_tot,nalpha)

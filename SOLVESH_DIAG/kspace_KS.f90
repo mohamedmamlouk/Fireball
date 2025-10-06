@@ -47,7 +47,7 @@
 ! Program Declaration
 ! ===========================================================================
         subroutine kspace_KS (nprocs, my_proc, Kscf, iqout, icluster,  &
-     &                     iwrteigen, ikpoint, sks, igap)
+     &                     iwrteigen, ikpoint, sks, igap, ichan)
 
         use configuration
         use density
@@ -55,6 +55,9 @@
         use interactions
         use neighbor_map
         use hartree_fock
+        use options, only : ispin
+        use outputs, only : iwrtdos
+        use module_dos, only : dos_spin_channel
 
         implicit none
 
@@ -69,6 +72,7 @@
         integer, intent (in) :: nprocs
         integer, intent (in) :: my_proc
         integer, intent (in) :: igap
+        integer, intent (in) :: ichan  ! +1: up, -1: down, 0: scalar
 
         real, intent (in), dimension (3) :: sks
 ! Output
@@ -92,6 +96,8 @@
         integer jnu
         integer mbeta
         integer mineig
+        integer iu, i, j
+        character(len=32) :: fname
 
         real dot
         real*8 sqlami
@@ -172,7 +178,7 @@
 ! reserved for iatom, e.g. in this example degelec(1)=0, degelc(2)=3.
 
 !
-! COMPUTE S(K) AND H(K)
+! COMPUTE S(K) AND H(K)  [Spin channel aware]
 ! ****************************************************************************
 ! Find the overlap and Hamiltonian matrices s(mu,nu,i,j) and h(mu,nu,i,j)
 ! in k space. Here iatom is an atom in the central cell and jatom a
@@ -204,8 +210,17 @@
            jnu = inu + degelec(jatom)
            do imu = 1, num_orb(in1)
             jmu = imu + degelec(iatom)
-            zzzz(jmu,jnu) = zzzz(jmu,jnu) + phase*s_mat(imu,inu,ineigh,iatom)
-            yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*h_mat(imu,inu,ineigh,iatom)
+                                zzzz(jmu,jnu) = zzzz(jmu,jnu) + phase*s_mat(imu,inu,ineigh,iatom)
+                                yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*h_mat(imu,inu,ineigh,iatom)
+                                ! Apply spin-channel XC correction. For DOS accumulation the channel
+                                ! is also reflected in module_dos.dos_spin_channel set by caller.
+                                if (ispin .gt. 0 .and. ichan .ne. 0) then
+                                        if (ichan .gt. 0) then
+                                                yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*(vxc_up(imu,inu,ineigh,iatom) - vxc(imu,inu,ineigh,iatom))
+                                        else
+                                                yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*(vxc_dn(imu,inu,ineigh,iatom) - vxc(imu,inu,ineigh,iatom))
+                                        end if
+                                end if
            end do ! do inu
           end do ! do imu
          end do ! do ineigh
@@ -257,6 +272,23 @@
 ! optionally, save Hamiltonian & Overlap for DOS
         xxxx = yyyy
 
+! Always write the spin-channel Hamiltonian matrix to file for inspection when split is active
+                                if (ichan .ne. 0) then
+                                        if (ichan .gt. 0) then
+                                                write(fname,'(A,I0.2,A)') 'H_UP_k', ikpoint, '.dat'
+                                        else
+                                                write(fname,'(A,I0.2,A)') 'H_DN_k', ikpoint, '.dat'
+                                        end if
+                                        write(*,*) ' [kspace_KS] Writing ', trim(fname), ' (norbitals=', norbitals, ')'
+                                        open(newunit=iu, file=trim(fname), status='unknown')
+                                        do i = 1, norbitals
+                                                do j = 1, norbitals
+                                                        write(iu,'(2f20.12)') real(yyyy(i,j)), aimag(yyyy(i,j))
+                                                end do
+                                        end do
+                                        close(iu)
+                                end if
+
 
         norbitals_new = norbitals
 
@@ -270,12 +302,25 @@
 ! ZHEGV  -  compute all the eigenvalues, and optionally, the eigenvectors
 !   A*x=(lambda)*B*x
 
-        if (wrtout) then
-          write (*,*) '  '
-          write (*,*) ' Call diagonalizer for Hamiltonian. '
-          write (*,*) '            The energy eigenvalues: '
-          write (*,*) ' *********************************************** '
-        end if
+                  if (wrtout) then
+                         write (*,*) '  '
+                         if (ispin .eq. 2) then
+                                 if (ichan .eq. 1) then
+                                         write (*,*) ' Call diagonalizer for Hamiltonian_up'
+                                         write (*,*) '            The energy eigenvalues (up):'
+                                 else if (ichan .eq. -1) then
+                                         write (*,*) ' Call diagonalizer for Hamiltonian_dn'
+                                         write (*,*) '            The energy eigenvalues (down):'
+                                 else
+                                         write (*,*) ' Call diagonalizer for Hamiltonian (spin-scalar)'
+                                         write (*,*) '            The energy eigenvalues:'
+                                 end if
+                         else
+                                 write (*,*) ' Call diagonalizer for Hamiltonian.'
+                                 write (*,*) '            The energy eigenvalues:'
+                         end if
+                         write (*,*) ' *********************************************** '
+                  end if
 
 ! Eigenvectors are needed to calculate the charges and for forces!
 ! Compute the eigenvalues and the eigenvectors of a  complex  generalized

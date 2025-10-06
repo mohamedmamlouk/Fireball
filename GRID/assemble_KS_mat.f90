@@ -60,10 +60,11 @@
    use configuration
    use dimensions
    use interactions
-   use neighbor_map
-   use grid
-   use density
-   use charges
+    use neighbor_map
+    use grid
+    use density
+    use charges
+    use options, only : ispin
    implicit none
 
 ! Argument Declaration and Description
@@ -149,7 +150,8 @@
 
 !   real, dimension (numorb_max,numorb_max)   :: integ1
 !   real, dimension (numorb_max,numorb_max)   :: integ2
-   real ex, mux, exc, muxc, dexc, d2exc, dmuxc, d2muxc
+    real ex, mux, exc, muxc, dexc, d2exc, dmuxc, d2muxc
+    real epsxc, vxc_up_loc, vxc_dn_loc, deps_drho_loc, deps_dzeta_loc
    real, dimension (numorb_max)   :: psiS
    real, dimension (5)            :: psiLS
    real, dimension (3,5)          :: dpsiLS
@@ -175,9 +177,13 @@
 ! ===========================================================================
 
 ! reset variables
-   vca = 0.0d0
-   vxc = 0.0d0
-   vxc_ca = 0.0d0
+      vca = 0.0d0
+      vxc = 0.0d0
+      vxc_ca = 0.0d0
+      if (ispin .gt. 0) then
+          vxc_up = 0.0d0
+          vxc_dn = 0.0d0
+      end if
 
 !   integ1 = 0.0d0
 !   integ2 = 0.0d0
@@ -342,7 +348,7 @@
 ! modified by honza        
         ind = e2r(index) - 1
         indFD = n2e(ind)
-        dens = drhoG(ind) + rhoG0(ind)
+    dens = drhoG(ind) + rhoG0(ind)
 
 ! first setup directional derivatives in df
 ! those are actually coordinate derivatives in terms of coordinates induced by the grid geometry        
@@ -372,9 +378,9 @@
 ! modified by honza - end                   
         
         
-! calc XC potential
-        call ceperley_alder (dens, exc, muxc, dmuxc, dexc)
-        vxcG(ind) = muxc
+! calc XC potential (scalar LDA only)
+    call ceperley_alder (dens, exc, muxc, dmuxc, dexc)
+    vxcG(ind) = muxc
 
 ! assemble matrices
         do inu = 1, num_orb(in2)
@@ -383,10 +389,15 @@
            vca(imu,inu,ineigh,iatom) =  vca(imu,inu,ineigh,iatom)        &
 !    &           + psi1(imu)*vcaG(ind)*psi2(inu)*dvol
     &           + psi1(imu)*vcaG(ind)*psi2(inu)*dvol
-! vxc  Vxc
-           vxc(imu,inu,ineigh,iatom) =  vxc(imu,inu,ineigh,iatom)        &
-!    &           + psi1(imu)*vxcG(ind)*psi2(inu)*dvol
+! vxc  Vxc (scalar LDA)
+        vxc(imu,inu,ineigh,iatom) =  vxc(imu,inu,ineigh,iatom)        &
     &           + psi1(imu)*vxcG(ind)*psi2(inu)*dvol
+      if (ispin .gt. 0) then
+         vxc_up(imu,inu,ineigh,iatom) =  vxc_up(imu,inu,ineigh,iatom)        &
+     &           + psi1(imu)*vxcG(ind)*psi2(inu)*dvol
+         vxc_dn(imu,inu,ineigh,iatom) =  vxc_dn(imu,inu,ineigh,iatom)        &
+     &           + psi1(imu)*vxcG(ind)*psi2(inu)*dvol
+      end if
           psi12 = psi1(imu)*psi2(imu)
 ! delta_rho
            vxc_ca(imu,inu,ineigh,iatom) =  vxc_ca(imu,inu,ineigh,iatom)  &

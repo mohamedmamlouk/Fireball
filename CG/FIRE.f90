@@ -225,7 +225,7 @@ subroutine FIRE_loop_ex(nsteps,act_iter)
     write (*, *) '++  ======================================================= '
     write (*, *) '++   '
     eOld = 100.0
-    call getEF(ecurrent, f)
+    call getEF(ecurrent)
     eMin = etot
     ndownhillsteps = 0
 
@@ -235,7 +235,7 @@ subroutine FIRE_loop_ex(nsteps,act_iter)
         call iterate_FIRE(iter, restart)
         eOld = etot
 
-        call getEF(ecurrent)
+    call getEF(ecurrent)
         if (etot > eOld)then
             restart = .true.
         else

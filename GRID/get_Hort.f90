@@ -62,6 +62,8 @@
         use charges
         use density
         use transport
+        use options, only : ispin
+        use module_dos, only : dos_spin_channel
         use hartree_fock
 
         implicit none
@@ -198,7 +200,15 @@
            jnu = inu + degelec(jatom)
            do imu = 1, num_orb(in1)
             jmu = imu + degelec(iatom)
-            yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*h_mat(imu,inu,ineigh,iatom)
+                                                yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*h_mat(imu,inu,ineigh,iatom)
+                                                ! If a specific spin DOS channel is requested, adjust XC accordingly
+                                                if (ispin .gt. 0 .and. dos_spin_channel .ne. 0) then
+                                                        if (dos_spin_channel .gt. 0) then
+                                                                yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*(vxc_up(imu,inu,ineigh,iatom) - vxc(imu,inu,ineigh,iatom))
+                                                        else
+                                                                yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*(vxc_dn(imu,inu,ineigh,iatom) - vxc(imu,inu,ineigh,iatom))
+                                                        end if
+                                                end if
             zzzz(jmu,jnu) = zzzz(jmu,jnu) + phase*s_mat(imu,inu,ineigh,iatom)
            end do ! do inu
           end do ! do imu
@@ -219,6 +229,7 @@
            do imu = 1, num_orb(in1)
             jmu = imu + degelec(iatom)
             yyyy(jmu,jnu) = yyyy(jmu,jnu) + phase*vnl(imu,inu,ineigh,iatom)
+            ! XC spin correction already applied above with two-center terms
            end do ! do imu
           end do ! do inu
          end do ! do inegh

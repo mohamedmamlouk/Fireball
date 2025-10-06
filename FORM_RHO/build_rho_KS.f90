@@ -90,6 +90,21 @@
 
         call denmat_KS (ifixcharge, iqout, icluster, iwrtefermi, tempfe, ebs)
 
+! In spin-collinear mode (ispin=2), enforce total density as sum of channels
+                                if (ispin .eq. 2) then
+                                        rho(:,:,:,:) = rho_up(:,:,:,:) + rho_dn(:,:,:,:)
+                                end if
+
+                                ! First SCF iteration: seed mixer with a sane previous DM and sigma
+                                if (Kscf .eq. 1) then
+                                        rho_old(:,:,:,:) = rho(:,:,:,:)
+                                        sigma = 1.0d0
+                                end if
+
+                                ! If user wants charges, emit a snapshot on the first SCF step as a safety net
+                                if (iwrtcharges .gt. 0 .and. Kscf .eq. 1) then
+                                        call writeout_charges_KS (ifixcharge, iqout, icluster, iwrtefermi, tempfe, ebs)
+                                end if
 
 
 ! ===========================================================================
@@ -97,6 +112,13 @@
 ! ===========================================================================
 ! call mixer
         call mixer_KS (natoms, ifixcharge)
+
+! After mixing the total density, distribute it equally to spin channels
+! (LSDA not active yet, target is non-magnetic solution)
+                                if (ispin .eq. 2) then
+                                        rho_up(:,:,:,:) = 0.5d0 * rho(:,:,:,:)
+                                        rho_dn(:,:,:,:) = 0.5d0 * rho(:,:,:,:)
+                                end if
 
 ! calculate output density from the new density matrix
         write (*,*) ' Assemble density'

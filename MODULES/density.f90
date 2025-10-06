@@ -9,10 +9,28 @@
          real, dimension (:, :, :), allocatable :: blowim
          real, dimension (:, :, :), allocatable :: blowre
          real, dimension (:, :), allocatable :: eigen_k
+! Spin-resolved eigenvalues for optional double-diagonalization (S1 mode)
+         real, dimension (:, :), allocatable :: eigen_up_k
+         real, dimension (:, :), allocatable :: eigen_dn_k
+         ! Spin-resolved eigenvectors (AO basis) for LSDA-ready densities
+         ! These mirror bbnkre/bbnkim but for each spin channel separately
+         real, dimension (:, :, :), allocatable :: bbnkre_up
+         real, dimension (:, :, :), allocatable :: bbnkim_up
+         real, dimension (:, :, :), allocatable :: bbnkre_dn
+         real, dimension (:, :, :), allocatable :: bbnkim_dn
+         ! Spin-resolved Lowdin-transformed eigenvectors (S^{1/2}C) per channel
+         real, dimension (:, :, :), allocatable :: blowre_up
+         real, dimension (:, :, :), allocatable :: blowim_up
+         real, dimension (:, :, :), allocatable :: blowre_dn
+         real, dimension (:, :, :), allocatable :: blowim_dn
 
 ! These arrays store the densities.
          real, dimension (:, :, :, :), allocatable :: cape
          real, dimension (:, :, :, :), allocatable :: rho
+         ! Spin-resolved AO density matrices (used when ispin>0)
+         real, dimension (:, :, :, :), allocatable :: rho_up
+         real, dimension (:, :, :, :), allocatable :: rho_dn
+         
          real, dimension (:, :, :, :), allocatable :: rhoPP
 
 ! These arrays store the densities in excited state.

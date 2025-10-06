@@ -18,6 +18,11 @@
          real, dimension (:), allocatable :: Qoutmixer
          real, dimension (:), allocatable :: dq
 
+         ! Spin-resolved charges (S1: degenerate). When ispin>0, Qout_up + Qout_dn = Qout.
+         ! Allocated lazily where needed with the same shape as Qout.
+         real, dimension (:, :), allocatable :: Qout_up
+         real, dimension (:, :), allocatable :: Qout_dn
+
          real, dimension (:), allocatable :: QLowdin_TOT
          real, dimension (:), allocatable :: QMulliken_TOT
 

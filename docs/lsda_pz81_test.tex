@@ -12,7 +12,8 @@
 \geometry{margin=2.5cm}
 \hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue}
 \sisetup{per-mode=symbol}
-	itle{LSDA PZ81: cas densites egales ($\zeta=0$) - tests et validations}
+\sisetup{per-mode=symbol}
+	itle{LSDA PZ81: cas densit\'es \`egales ($\zeta=0$) -- tests et validations}
 \author{Projet Fireball - integration LSDA}
 \date{17 septembre 2025}
 
@@ -33,10 +34,6 @@ Documenter les tests ajoutés autour du module \texttt{lsda\_pz81} pour le cas \
 On travaille en unités \si{\angstrom^{-3}} pour les densités en entrée, et on convertit en unités atomiques pour les formules. On note \(n=n_\uparrow+n_\downarrow\), \(\zeta=(n_\uparrow-n_\downarrow)/n\), et \(r_s=(3/4\pi n)^{1/3}\) en a.u. Les sorties suivent Fireball: énergies en \si{eV}, dérivées \(\partial\epsilon_c/\partial n\) en \si{eV\,\angstrom^{3}}.
 
 \section{Échange LSDA (Dirac) et spin-scaling}
-\begin{align}
-  \epsilon_x^{\mathrm{LSDA}}(n_\uparrow,n_\downarrow) &= -\tfrac{3}{4}\Big(\tfrac{3}{\pi}\Big)^{1/3} \frac{n_\uparrow^{4/3}+n_\downarrow^{4/3}}{n}, \\
-  v_x^{\sigma} &= -\Big(\tfrac{3}{\pi}\Big)^{1/3} n_\sigma^{1/3}.\label{eq:vx-sigma}
-\end{align}
 En ré-écrivant via \(\rho=n\) et \(\zeta=(n_\uparrow-n_\downarrow)/n\) avec \(n_\uparrow=\tfrac{n}{2}(1+\zeta)\), \(n_\downarrow=\tfrac{n}{2}(1-\zeta)\), on obtient la loi de \emph{spin-scaling} de l'échange
 \begin{equation}
   \epsilon_x(n,\zeta) = \epsilon_x^{\text{unpol}}(n)\, F_x(\zeta),\qquad F_x(\zeta)=\frac{(1+\zeta)^{4/3}+(1-\zeta)^{4/3}}{2}.\tag{11}\label{eq:fx}
@@ -66,16 +63,18 @@ et pour \(r_s\ge 1\)
  \frac{\partial \epsilon_c^p}{\partial r_s} &= \gamma_p\,\frac{\tfrac{b_{1p}}{2\sqrt{r_s}} + b_{2p}}{(1+b_{1p}\sqrt{r_s}+b_{2p} r_s)^2},
 \end{align}
 avec \(p\in\{0,1\}\). L'interpolation en \(\zeta\) (PZ81) utilise
-\begin{align}
- f(\zeta) &= \frac{(1+\zeta)^{4/3}+(1-\zeta)^{4/3}-2}{2^{4/3}-2}, & \epsilon_c &= \epsilon_c^{0} + f(\zeta)(\epsilon_c^{1}-\epsilon_c^{0}), \\
- \frac{\partial f}{\partial \zeta} &= \frac{4}{3}\,\frac{(1+\zeta)^{1/3}-(1-\zeta)^{1/3}}{2^{4/3}-2}, & \frac{\partial \epsilon_c}{\partial \zeta} &= \frac{\partial f}{\partial \zeta}(\epsilon_c^{1}-\epsilon_c^{0}).
-\end{align}
+\begin{gather}
+ f(\zeta) = \frac{(1+\zeta)^{4/3}+(1-\zeta)^{4/3}-2}{2^{4/3}-2}, \\
+ \frac{\partial f}{\partial \zeta} = \frac{4}{3}\,\frac{(1+\zeta)^{1/3}-(1-\zeta)^{1/3}}{2^{4/3}-2}, \\
+ \epsilon_c = \epsilon_c^{0} + f(\zeta)(\epsilon_c^{1}-\epsilon_c^{0}), \\
+ \frac{\partial \epsilon_c}{\partial \zeta} = \frac{\partial f}{\partial \zeta}(\epsilon_c^{1}-\epsilon_c^{0}).
+\end{gather}
 Enfin, \(\dfrac{\partial \epsilon_c}{\partial n}\Bigr\rvert_{\zeta}= -\dfrac{r_s}{3n}\,\dfrac{\partial \epsilon_c}{\partial r_s}\Bigr\rvert_{\zeta}\).
 
 \paragraph{Cas \(\zeta=0\).} On a \(f(0)=0\) et \(\partial f/\partial\zeta\rvert_{0}=0\). Donc \(\epsilon_c=\epsilon_c^{0}\), \(\partial\epsilon_c/\partial \zeta=0\).
 
 \section{Constantes numériques PZ81 utilisées}
-Les constantes employées dans la sous-routine interne \texttt{pz81\_corr\_branch} (module \texttt{lsda\_pz81}) sont listées ci-dessous pour les deux polarités de référence: branche non polarisée (\(p=0\)) et totalement polarisée (\(p=1\)). Elles correspondent aux paramètres d'origine de Perdew \\& Zunger (1981) arrondis à la précision simple utilisée ici.
+Les constantes employées dans la sous-routine interne \texttt{pz81\_corr\_branch} (module \texttt{lsda\_pz81}) sont listées ci-dessous pour les deux polarités de référence: branche non polarisée (\(p=0\)) et totalement polarisée (\(p=1\)). Elles correspondent aux paramètres d'origine de Perdew et Zunger (1981) arrondis à la précision simple utilisée ici.
 \begin{center}
 \begin{tabular}{lccccccc}
 \hline
@@ -341,6 +340,6 @@ ALL TESTS PASSED
 Le noyau LSDA PZ81 implémente correctement: (i) la réduction LDA à $\zeta=0$, (ii) les bornes de spin, (iii) la continuité paramétrique, (iv) les dérivées analytiques, (v) les propriétés d'interpolation et (vi) les identités des potentiels. L'ensemble fournit une base fiable pour activer la dépendance explicite en $\zeta$ dans les autres composantes (assemblage KS, SCF).
 
 \section{Conclusion}
-Le cas densités égales sert de socle: on retrouve LDA, on vérifie les identités analytiques et la continuité PZ81. Les tests passants valident l'intégration de \texttt{lsda\_pz81}. Les prochaines étapes consistent à propager \(n_\uparrow, n_\downarrow\) réels dans l'assemblage KS pour activer \(\zeta\neq 0\).
+Le cas densit\'es \`egales sert de socle: on retrouve LDA, on v\'erifie les identit\'es analytiques et la continuit\'e PZ81. Les tests passants valident l'int\'egration de \texttt{lsda\_pz81}. Les prochaines \'etapes consistent \`a propager $n_\uparrow, n_\downarrow$ r\'eels dans l'assemblage KS pour activer $\zeta\neq 0$.
 
 \end{document}

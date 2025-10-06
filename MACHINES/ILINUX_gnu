@@ -13,18 +13,20 @@
 # mpirun --report-pid PID fireball_server.x
 # pid=$(cat PID) && mpif90 client.f90 -o client && mpirun --ompi-server pid:$pid client
 
-PATH_BLAS = ../lapack-3.9.0/
-PATH_FFTW_LIB = ../fftw-3.3.8/
+# If you have local static builds, set these to their prefixes; otherwise we use system libs.
+PATH_BLAS =
+PATH_FFTW_LIB =
 
 ifneq (,$(findstring ILINUX_gnu, ${MACHINE}))
 	F77 = gfortran
 	F90 = gfortran
 	CC = gcc
 	#gcc version 5.4.0
-        FFLAGS = -O3 -ffree-form -ffree-line-length-none -freal-4-real-8 -static-libgfortran
+        FFLAGS = -O3 -ffree-form -ffree-line-length-none -freal-4-real-8 -static-libgfortran -g -fbacktrace -fcheck=bounds
         #gcc versión 4.4.7 4.4.8
         #FFLAGS = -O3 -ffree-form -fdefault-real-8 -ffree-line-length-none   
-        LFLAGS = ${PATH_BLAS}/liblapack.a  ${PATH_BLAS}/librefblas.a  ${PATH_BLAS}/libtmglib.a ${PATH_FFTW_LIB}/.libs/libfftw3.a -static
+        # Prefer system shared libraries (fallback to local archives if you override PATH_* above)
+        LFLAGS = -llapack -lopenblas /lib/x86_64-linux-gnu/libfftw3.so.3 -lm
 	CFLAGS = ${FFLAGS}
         ifneq (,$(findstring OPENMP, ${PARALLEL}))
                 F77 = mpif90

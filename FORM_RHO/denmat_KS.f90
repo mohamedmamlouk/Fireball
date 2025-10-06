@@ -57,6 +57,7 @@
         subroutine denmat_KS (ifixcharge, iqout, icluster, iwrtefermi, tempfe, &
   &                           ebs)
         use charges
+        use options, only : ispin
         use configuration
         use constants_fireball
         use density
@@ -108,12 +109,17 @@
         real deltae
         real dot
         real gutr
+        real gutr_up, gutr_dn
         real pcharge
         real ztest
         real norm 
         real, dimension (norbitals, nkpoints) :: foccupy
         real, dimension (numorb_max, natoms) :: QMulliken
         real, dimension (3) :: vec
+        ! Spin-degenerate temp arrays (allocated only when ispin>0)
+        integer, allocatable :: iup(:,:), idn(:,:)
+        real,    allocatable :: fup(:,:), fdn(:,:)
+        real :: spin_eff
  
         complex ai
         complex phase, phasex
@@ -131,10 +137,20 @@
 ! Procedure
 ! ===========================================================================
 ! Initialize some things
-        ai = cmplx(0.0d0,1.0d0)
-! jel: where you set rho to zero ???
-        rhoPP = 0.0d0
-        rho = 0.0d0
+                                ai = cmplx(0.0d0,1.0d0)
+                                ! Safe allocations + resets to avoid ghost states between cycles
+                                if (.not. allocated(rho))   allocate(rho(numorb_max,numorb_max,neigh_max,natoms))
+                                if (.not. allocated(rhoPP)) allocate(rhoPP(numorb_max,numorb_max,neighPP_max,natoms))
+                                if (.not. allocated(cape))  allocate(cape(numorb_max,numorb_max,neigh_max,natoms))
+                                rho   = 0.0d0
+                                rhoPP = 0.0d0
+                                cape  = 0.0d0
+                                if (ispin .eq. 2) then
+                                        if (.not. allocated(rho_up)) allocate(rho_up(numorb_max,numorb_max,neigh_max,natoms))
+                                        if (.not. allocated(rho_dn)) allocate(rho_dn(numorb_max,numorb_max,neigh_max,natoms))
+                                        rho_up = 0.0d0
+                                        rho_dn = 0.0d0
+                                end if
 
         write (*,*) '  '
         write (*,*) '  '
@@ -164,11 +180,16 @@
           write (*,*) ' noccupy > norbitals: from OCCUPATION file. '
           stop
          end if
-         do imu = 1, noccupy
-          read (22,*) iband, deltae
-          eigen_k(iband,1:nkpoints) = eigen_k(iband,1:nkpoints) + deltae
-          ioccupy(imu) = iband
-         end do
+                                 do imu = 1, noccupy
+                                        read (22,*) iband, deltae
+                                        if (ispin .eq. 2) then
+                                                eigen_up_k(iband,1:nkpoints) = eigen_up_k(iband,1:nkpoints) + deltae
+                                                eigen_dn_k(iband,1:nkpoints) = eigen_dn_k(iband,1:nkpoints) + deltae
+                                        else
+                                                eigen_k(iband,1:nkpoints)    = eigen_k(iband,1:nkpoints)    + deltae
+                                        end if
+                                        ioccupy(imu) = iband
+                                 end do
          close (unit = 22)
  
 ! If you are monkeying with the occupation it is probable that you would like
@@ -237,8 +258,20 @@
         end if
  
 ! ****************************************************************************
-! Get the Fermi energy.
-        call fermie (norbitals, ztot, eigen_k, efermi, ioccupy_k, foccupy)
+! Get the Fermi energy and set spin scaling factor.
+                                if (ispin .eq. 2) then
+                                        if (.not. allocated(iup)) allocate(iup(norbitals,nkpoints), idn(norbitals,nkpoints))
+                                        if (.not. allocated(fup)) allocate(fup(norbitals,nkpoints), fdn(norbitals,nkpoints))
+                                        ! Use true per-spin spectra
+                                        call fermie_dispatch(norbitals, ztot, eigen_up_k, eigen_dn_k, efermi, &
+                 &                        iup, idn, fup, fdn, ispin)
+                                        ioccupy_k = max(iup, idn)
+                                        foccupy   = (fup + fdn)
+                                        spin_eff = 1.0d0
+                                else
+                                        call fermie (norbitals, ztot, eigen_k, efermi, ioccupy_k, foccupy)
+                                        spin_eff = dble(spin)
+                                end if
         write (*,*) ' Fermi Level = ', efermi
  
         if (iwrtefermi .eq. 1) then
@@ -285,13 +318,13 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+             phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin_eff
  
 ! Loop over all bands
-           if (icluster .ne. 1) then
+                          if (icluster .ne. 1) then
             do iband = 1, norbitals_new
              if (ioccupy_k(iband,ikpoint) .ne. 0) then
-              phase = phasex*foccupy(iband,ikpoint)
+                                 phase = phasex*foccupy(iband,ikpoint)
               do imu = 1, num_orb(in1)
                mmu = imu + degelec(iatom)
                step1 = phase*(bbnkre(mmu,iband,ikpoint)                      &
@@ -301,11 +334,35 @@
                 step2 = step1*(bbnkre(nnu,iband,ikpoint)                     &
      &                         + ai*bbnkim(nnu,iband,ikpoint))
                 gutr = real(step2)
-                pcharge = pcharge + gutr*s_mat(imu,inu,ineigh,iatom)
 ! Finally the expressions.........
-                rho(imu,inu,ineigh,iatom) = rho(imu,inu,ineigh,iatom) + gutr
-                cape(imu,inu,ineigh,iatom) =                                 &
-     &           cape(imu,inu,ineigh,iatom) + eigen_k(iband,ikpoint)*gutr
+                                         if (ispin .eq. 2) then
+                                                 ! up
+                                                 phase = phasex * fup(iband,ikpoint)
+                                                 step1 = phase*(bbnkre_up(mmu,iband,ikpoint) - ai*bbnkim_up(mmu,iband,ikpoint))
+                                                 step2 = step1*(bbnkre_up(nnu,iband,ikpoint) + ai*bbnkim_up(nnu,iband,ikpoint))
+                                                 gutr_up = real(step2)
+                                                 rho_up(imu,inu,ineigh,iatom) = rho_up(imu,inu,ineigh,iatom) + gutr_up
+
+                                                 ! down
+                                                 phase = phasex * fdn(iband,ikpoint)
+                                                 step1 = phase*(bbnkre_dn(mmu,iband,ikpoint) - ai*bbnkim_dn(mmu,iband,ikpoint))
+                                                 step2 = step1*(bbnkre_dn(nnu,iband,ikpoint) + ai*bbnkim_dn(nnu,iband,ikpoint))
+                                                 gutr_dn = real(step2)
+                                                 rho_dn(imu,inu,ineigh,iatom) = rho_dn(imu,inu,ineigh,iatom) + gutr_dn
+
+                                                 ! total
+                                                 gutr = gutr_up + gutr_dn
+                                         end if
+                                         rho(imu,inu,ineigh,iatom) = rho(imu,inu,ineigh,iatom) + gutr
+                                         pcharge = pcharge + gutr*s_mat(imu,inu,ineigh,iatom)
+                                         if (ispin .eq. 2) then
+                cape(imu,inu,ineigh,iatom) = cape(imu,inu,ineigh,iatom)     &
+     &           + eigen_up_k(iband,ikpoint)*gutr_up                         &
+     &           + eigen_dn_k(iband,ikpoint)*gutr_dn
+                                         else
+                cape(imu,inu,ineigh,iatom) = cape(imu,inu,ineigh,iatom)     &
+     &           + eigen_k(iband,ikpoint)*gutr
+                                         end if
                end do
               end do
              end if
@@ -313,7 +370,7 @@
 ! Finish loop over bands.
             end do
            else
-            do iband = 1, norbitals_new
+                                do iband = 1, norbitals_new
              if (ioccupy_k(iband,ikpoint) .ne. 0) then
               phase = phasex*foccupy(iband,ikpoint)
               do imu = 1, num_orb(in1)
@@ -323,11 +380,35 @@
                 nnu = inu + degelec(jatom)
                 step2 = step1*bbnkre(nnu,iband,ikpoint)  
                 gutr = real(step2)
-                pcharge = pcharge + gutr*s_mat(imu,inu,ineigh,iatom)
 ! Finally the expressions.........
-                rho(imu,inu,ineigh,iatom) = rho(imu,inu,ineigh,iatom) + gutr
-                cape(imu,inu,ineigh,iatom) =                                 &
-     &           cape(imu,inu,ineigh,iatom) + eigen_k(iband,ikpoint)*gutr
+                                         if (ispin .eq. 2) then
+                                                 ! up
+                                                 phase = phasex * fup(iband,ikpoint)
+                                                 step1 = phase*bbnkre_up(mmu,iband,ikpoint)
+                                                 step2 = step1*bbnkre_up(nnu,iband,ikpoint)
+                                                 gutr_up = real(step2)
+                                                 rho_up(imu,inu,ineigh,iatom) = rho_up(imu,inu,ineigh,iatom) + gutr_up
+
+                                                 ! down
+                                                 phase = phasex * fdn(iband,ikpoint)
+                                                 step1 = phase*bbnkre_dn(mmu,iband,ikpoint)
+                                                 step2 = step1*bbnkre_dn(nnu,iband,ikpoint)
+                                                 gutr_dn = real(step2)
+                                                 rho_dn(imu,inu,ineigh,iatom) = rho_dn(imu,inu,ineigh,iatom) + gutr_dn
+
+                                                 ! total
+                                                 gutr = gutr_up + gutr_dn
+                                         end if
+                                         rho(imu,inu,ineigh,iatom) = rho(imu,inu,ineigh,iatom) + gutr
+                                         pcharge = pcharge + gutr*s_mat(imu,inu,ineigh,iatom)
+                                         if (ispin .eq. 2) then
+                cape(imu,inu,ineigh,iatom) = cape(imu,inu,ineigh,iatom)     &
+     &           + eigen_up_k(iband,ikpoint)*gutr_up                         &
+     &           + eigen_dn_k(iband,ikpoint)*gutr_dn
+                                         else
+                cape(imu,inu,ineigh,iatom) = cape(imu,inu,ineigh,iatom)     &
+     &           + eigen_k(iband,ikpoint)*gutr
+                                         end if
                end do
               end do
              end if
@@ -363,7 +444,7 @@
           do ikpoint = 1, nkpoints
            dot = special_k(1,ikpoint)*vec(1) + special_k(2,ikpoint)*vec(2)   &
      &                                       + special_k(3,ikpoint)*vec(3)
-           phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin
+             phasex = cmplx(cos(dot),sin(dot))*weight_k(ikpoint)*spin_eff
  
 ! Loop over all bands
            if (icluster .ne. 1) then
@@ -443,7 +524,7 @@
            in1 = imass(iatom)
 ! Loop over the special k points.
            do ikpoint = 1, nkpoints
-            aux1 = weight_k(ikpoint)*spin
+            aux1 = weight_k(ikpoint)*spin_eff
             do iorbital = 1, norbitals
              if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
               aux2 = aux1*foccupy(iorbital,ikpoint)
@@ -529,17 +610,31 @@
 !  C O M P U T E    B A N D - S T R U C T U R E    E N E R G Y
 ! ****************************************************************************
 ! Compute ebs, the band structure energy.
-        ebs = 0.0d0
-        ztest = 0.0d0
-        do ikpoint = 1, nkpoints
-         do iorbital = 1, norbitals_new
-          if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
-           ebs = ebs + weight_k(ikpoint)*spin*eigen_k(iorbital,ikpoint)      &
-     &                 *foccupy(iorbital,ikpoint)
-           ztest = ztest + weight_k(ikpoint)*spin*foccupy(iorbital,ikpoint)
-          end if
-         end do
-        end do
+                                ebs = 0.0d0
+                                ztest = 0.0d0
+                                if (ispin .eq. 2) then
+                                        do ikpoint = 1, nkpoints
+                                                do iorbital = 1, norbitals_new
+                                                        if (iup(iorbital,ikpoint) .eq. 1) then
+                                                                ebs = ebs + weight_k(ikpoint) * eigen_up_k(iorbital,ikpoint) * fup(iorbital,ikpoint)
+                                                                ztest = ztest + weight_k(ikpoint) * fup(iorbital,ikpoint)
+                                                        end if
+                                                        if (idn(iorbital,ikpoint) .eq. 1) then
+                                                                ebs = ebs + weight_k(ikpoint) * eigen_dn_k(iorbital,ikpoint) * fdn(iorbital,ikpoint)
+                                                                ztest = ztest + weight_k(ikpoint) * fdn(iorbital,ikpoint)
+                                                        end if
+                                                end do
+                                        end do
+                                else
+                                        do ikpoint = 1, nkpoints
+                                                do iorbital = 1, norbitals_new
+                                                        if (ioccupy_k(iorbital,ikpoint) .eq. 1) then
+                                                                 ebs = ebs + weight_k(ikpoint)*spin_eff * eigen_k(iorbital,ikpoint)*foccupy(iorbital,ikpoint)
+                                                                 ztest = ztest + weight_k(ikpoint)*spin_eff * foccupy(iorbital,ikpoint)
+                                                        end if
+                                                end do
+                                        end do
+                                end if
  
 ! Test to make sure we get the proper number of states.
         if (abs(ztest - ztot) .gt. 1.0d-02) then

@@ -37,7 +37,8 @@ USEBLAS = YES
 #MACHINE = ILINUX_fast05
 #MACHINE = ILINUX_beem
 #MACHINE = ILINUX_fast05
-MACHINE = ILINUX_fast05.static
+#MACHINE = ILINUX_fast05.static
+MACHINE = ILINUX_gnu
 #MACHINE = ILINUX_gnu
 #MACHINE = SGI-krejci
 #MACHINE = SGI
@@ -76,7 +77,7 @@ PROFILER = -pg
 
 # Set some defaults for non-MPI
 ORDERN = 
-FORM_RHO = denmat.o denmat_es.o denmat_KS.o fermie.o denmata_ordern_fk.o \
+FORM_RHO = denmat.o denmat_es.o denmat_KS.o fermie.o fermie_spin.o denmata_ordern_fk.o \
 	denmatb_ordern_fk.o denmatc_ordern_fk.o ss12_fk.o build_rho.o \
 	build_rho_KS.o build_Ji.o koopman.o build_nij.o project_eh.o project_wfmdet.o
 KSPACE = kspace.o kspace_KS.o kspace_ordern_fk.o diag_error.o diag_k.o \
@@ -459,6 +460,11 @@ OBJECTS_SERVER_AMBER = $(MODULES_C) $(OBJECTS_COM) $(MAIN_SERVER_AMBER)
 fireball.x: $(OBJECTS)
 	$(F90) -o  fireball.x $(FFLAGS) $(OBJECTS) $(VISFLAGS) $(PARLFLAGS) \
 	$(LFLAGS) 
+
+# LSDA PZ81 unit test executable
+lsda_pz81_unit.x: $(MODULES) $(XC) TESTS/lsda_pz81_unit.f90
+	$(F90) $(FFLAGS) -o lsda_pz81_unit.x $(MODULES) $(XC) TESTS/lsda_pz81_unit.f90
+
 
 .PHONY: clean veryclean extraclean
 
@@ -928,6 +934,8 @@ denmatc_ordern_fk.o : FORM_RHO/denmatc_ordern_fk.f90 $(MODULES)
 	$(F90) $(FFLAGS) -c FORM_RHO/denmatc_ordern_fk.f90
 fermie.o : FORM_RHO/fermie.f90 $(MODULES)
 	$(F90) $(FFLAGS) -c FORM_RHO/fermie.f90
+fermie_spin.o : FORM_RHO/fermie_spin.f90 $(MODULES)
+	$(F90) $(FFLAGS) -c FORM_RHO/fermie_spin.f90
 formrho_sparse.o : FORM_RHO/formrho_sparse.f90 $(MODULES)
 	$(F90) $(FFLAGS) -c FORM_RHO/formrho_sparse.f90
 ss12.o : FORM_RHO/ss12.f90 $(MODULES)
@@ -1862,15 +1870,20 @@ main_loop_MD_qmmm.o : QMMM/main_loop_MD_qmmm.f90
 # *****************************************************************************
 # dftd3
 # *****************************************************************************
-api.o: dftd3/api.f90
-	$(F90) $(FFLAGS) -c dftd3/api.f90
-core.o: dftd3/core.f90
-	$(F90) $(FFLAGS) -c dftd3/core.f90
 sizes.o: dftd3/sizes.f90
 	$(F90) $(FFLAGS) -c dftd3/sizes.f90
-pars.o: dftd3/pars.f90
-	$(F90) $(FFLAGS) -c dftd3/pars.f90
-common.o: dftd3/common.f90
+
+common.o: dftd3/common.f90 sizes.o
 	$(F90) $(FFLAGS) -c dftd3/common.f90
-dftd3_corrections.o : dftd3/dftd3_corrections.f90
+
+pars.o: dftd3/pars.f90 sizes.o common.o
+	$(F90) $(FFLAGS) -c dftd3/pars.f90
+
+core.o: dftd3/core.f90 sizes.o common.o pars.o
+	$(F90) $(FFLAGS) -c dftd3/core.f90
+
+api.o: dftd3/api.f90 core.o sizes.o common.o pars.o
+	$(F90) $(FFLAGS) -c dftd3/api.f90
+
+dftd3_corrections.o : dftd3/dftd3_corrections.f90 api.o core.o sizes.o common.o pars.o
 	$(F90) $(FFLAGS) -c dftd3/dftd3_corrections.f90

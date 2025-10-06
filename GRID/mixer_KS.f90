@@ -226,26 +226,25 @@
 
 ! changed by honza
 
-
 ! call mixing procedure
-     select case (ialgmix)
-     case (1)
+  select case (ialgmix)
+  case (1)
 !        write(*,501) 'anderson'
-        call anderson (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
-             &               imix , max_scf_iterations)
-     case (2)
+     call anderson (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
+       &               imix , max_scf_iterations)
+  case (2)
 !        write(*,501) 'broyden'
-        call broyden (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
-             &               imix , max_scf_iterations)
-     case (3)
+     call broyden (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
+       &               imix , max_scf_iterations)
+  case (3)
 !        write(*,501) 'louie'
-        call louie (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
-             &               imix , max_scf_iterations)
-     case (4)
+     call louie (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
+       &               imix , max_scf_iterations)
+  case (4)
 !        write(*,501) 'pulay'
-        call pulay (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
-             &               imix , max_scf_iterations)
-     end select !ialgmix
+     call pulay (rho_in, rho_out, bmix, sigma, Kscf, idmix,    &
+       &               imix , max_scf_iterations)
+  end select !ialgmix
 
 ! end changed by honza
 
@@ -299,7 +298,8 @@
        end do ! do inu
       end do ! do ineigh
     end do ! do iatom
-    renorm = ztot / zouttot
+  renorm = 1.0d0
+  if (abs(zouttot) .gt. 1.0d-300) renorm = ztot / zouttot
 !    write (*,303) renorm
 
     zcheck = 0.0d0
